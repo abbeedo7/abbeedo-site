@@ -90,15 +90,27 @@ test('resolve issues origin-bound encrypted own capabilities and rewrites nested
  }});
  const data=await resolved(env);assert.match(data.url,/^https:\/\/www\.abbeedo\.com\/api\/media\?t=r1\./);assert.equal(JSON.stringify(data).includes(owned),false);assert.equal(data.url.includes('fixture'),false);
  assert.equal(new URL(data.alternatives[0].url).origin,origin);
- const response=await handleOwnedClientMedia(new Request(data.url,{headers:{Origin:origin,Cookie:'private',Authorization:'private'}}),env);assert.equal(response.status,200);assert.equal(response.headers.has('set-cookie'),false);
+ const response=await handleOwnedClientMedia(new Request(data.url,{headers:{Origin:origin,Cookie:'private',Authorization:'private',Range:'bytes=0-1'}}),env);assert.equal(response.status,200);assert.equal(response.headers.has('set-cookie'),false);
+ assert.equal(new Headers(calls.at(-1).options.headers).get('range'),null);
  const manifest=await response.text();assert.equal(manifest.includes(owned),false);assert.equal(manifest.includes(master),false);
  const child=manifest.split('\n').find(line=>line.startsWith(origin+'/api/media'));
- const childResponse=await handleOwnedClientMedia(new Request(child),env);assert.equal(childResponse.status,200);
+ const childResponse=await handleOwnedClientMedia(new Request(child,{headers:{Range:'bytes=0-1'}}),env);assert.equal(childResponse.status,200);
+ assert.equal(new Headers(calls.at(-1).options.headers).get('range'),null);
  const childManifest=await childResponse.text();assert.equal(childManifest.includes(owned),false);
  const segmentURL=childManifest.split('\n').find(line=>line.startsWith(origin+'/api/media'));
- const media=await handleOwnedClientMedia(new Request(segmentURL),env);assert.deepEqual(new Uint8Array(await media.arrayBuffer()),new Uint8Array([1,2,3,4]));
+ const media=await handleOwnedClientMedia(new Request(segmentURL,{headers:{Range:'bytes=0-3'}}),env);assert.deepEqual(new Uint8Array(await media.arrayBuffer()),new Uint8Array([1,2,3,4]));
+ assert.equal(new Headers(calls.at(-1).options.headers).get('range'),'bytes=0-3');
  const keyURL=manifest.match(/URI="([^"]+)"/)[1],keyResponse=await handleOwnedClientMedia(new Request(keyURL),env);assert.equal(keyResponse.status,200);await keyResponse.arrayBuffer();
  calls.forEach(assertFixedHeaders);
+});
+
+test('cached films and episodes retain the container format when the legacy resolver needs it',async()=>{
+ for(const [kind,item] of [['movie',{extension:'mkv'}],['episode',{container_extension:'m4v'}]]){
+  const {env,calls}=fixture();
+  const response=await handleOwnedClient(clientRequest({op:'resolve',account,kind,id:'7',item}),env);
+  assert.equal(response.status,200);
+  assert.equal(JSON.parse(calls[0].options.body).extension,item.extension||item.container_extension);
+ }
 });
 
 test('Range, bounded ranges, HEAD and media response metadata pass through without private headers',async()=>{

@@ -68,8 +68,8 @@ async function key(env){
 }
 function b64(bytes){let text='';for(const byte of bytes)text+=String.fromCharCode(byte);return btoa(text).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');}
 const purpose=origin=>encoder.encode('abbeedo-owned-client-relay:v1:'+origin);
-async function seal(url,exp,env,origin){
- const iv=crypto.getRandomValues(new Uint8Array(12)),plainText=encoder.encode(JSON.stringify({u:ownedMediaURL(url),exp}));
+async function seal(url,exp,env,origin,hls=false){
+ const iv=crypto.getRandomValues(new Uint8Array(12)),plainText=encoder.encode(JSON.stringify({u:ownedMediaURL(url),exp,...(hls?{hls:true}:{})}));
  const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:purpose(origin)},await key(env),plainText)),bytes=new Uint8Array(12+encrypted.length);bytes.set(iv);bytes.set(encrypted,12);
  const token=TOKEN_PREFIX+b64(bytes);if(token.length>MAX_TOKEN)throw failure('MEDIA_TOKEN',403);return origin+'/api/media?t='+token;
 }
@@ -78,8 +78,8 @@ async function unseal(token,env,origin){
   if(token.length>MAX_TOKEN||!/^r1\.[a-z0-9_-]+$/i.test(token))throw 0;
   const bytes=Uint8Array.from(atob(token.slice(TOKEN_PREFIX.length).replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));if(bytes.length<29)throw 0;
   const payload=JSON.parse(decoder.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:purpose(origin)},await key(env),bytes.slice(12))));
-  if(!plain(payload)||Object.keys(payload).some(name=>!['u','exp'].includes(name))||!Number.isSafeInteger(payload.exp)||payload.exp<=Date.now()||payload.exp>Date.now()+MAX_AGE)throw 0;
-  return {url:ownedMediaURL(payload.u),exp:payload.exp};
+  if(!plain(payload)||Object.keys(payload).some(name=>!['u','exp','hls'].includes(name))||payload.hls!==undefined&&payload.hls!==true||!Number.isSafeInteger(payload.exp)||payload.exp<=Date.now()||payload.exp>Date.now()+MAX_AGE)throw 0;
+  return {url:ownedMediaURL(payload.u),exp:payload.exp,hls:payload.hls===true};
  }catch(error){if(error?.code==='CONFIG')throw error;throw failure('MEDIA_TOKEN',403);}
 }
 
@@ -134,12 +134,21 @@ export async function handleOwnedClient(request,env){
  if(parsed.input.op==='resolve'&&response.ok){
   let headers={};
   try{
-   headers=cors(request);const resolution=await ownedResolve(parsed.input,env,request.signal),origin=new URL(request.url).origin;
+   headers=cors(request);
+   const input=parsed.input,kind=input.kind||input.item?.kind;
+   // The older resolver accepts a top-level VOD extension. Supply the format
+   // already validated by the current resolver, including for cached items.
+   if(kind==='movie'||kind==='episode'){
+    const {sourceUrl}=await response.json();
+    const extension=new URL(sourceUrl).pathname.match(/\.([a-z0-9]{1,12})$/i)?.[1];
+    if(extension)input.extension=extension;
+   }
+   const resolution=await ownedResolve(input,env,request.signal),origin=new URL(request.url).origin;
    if(!Number.isSafeInteger(resolution.expiresAt)||resolution.expiresAt<=Date.now()||resolution.expiresAt>Date.now()+MAX_AGE)throw failure();
-   const exp=resolution.expiresAt,url=await seal(resolution.url,exp,env,origin);
+   const exp=resolution.expiresAt,url=await seal(resolution.url,exp,env,origin,/mpegurl/i.test(resolution.mime||''));
    if(resolution.alternatives!==undefined&&!Array.isArray(resolution.alternatives))throw failure();
    if((resolution.alternatives||[]).length>2)throw failure();
-   const alternatives=await Promise.all((resolution.alternatives||[]).map(async item=>{if(!plain(item))throw failure();return {...item,url:await seal(item.url,exp,env,origin)};}));
+   const alternatives=await Promise.all((resolution.alternatives||[]).map(async item=>{if(!plain(item))throw failure();return {...item,url:await seal(item.url,exp,env,origin,/mpegurl/i.test(item.mime||''))};}));
    cancelBody(response);
    return Response.json({...resolution,url,alternatives},{headers:{...baseHeaders,...headers}});
   }catch(error){cancelBody(response);return errorResponse(error,headers);}
@@ -153,14 +162,17 @@ export async function handleOwnedClient(request,env){
 }
 async function rewriteManifest(source,exp,env,origin){
  if(!source.trimStart().startsWith('#EXTM3U'))throw failure('MANIFEST');
- let count=0;const lines=[];
- const wrap=async value=>{if(++count>5000)throw failure('MANIFEST_SIZE',413);return seal(ownedMediaURL(value),exp,env,origin);};
+ let count=0,nextIsPlaylist=false;const lines=[];
+ const wrap=async (value,hls)=>{if(++count>5000)throw failure('MANIFEST_SIZE',413);return seal(ownedMediaURL(value),exp,env,origin,hls);};
  for(const line of source.split(/\r?\n/)){
-  if(line.trim()&&!line.trimStart().startsWith('#')){lines.push(await wrap(line.trim()));continue;}
+  const entry=line.trim();
+  if(entry&&!entry.startsWith('#')){lines.push(await wrap(entry,nextIsPlaylist));nextIsPlaylist=false;continue;}
+  if(entry.startsWith('#EXT-X-STREAM-INF:'))nextIsPlaylist=true;
   const matches=[...line.matchAll(/\bURI="([^"]+)"/g)];
   // URI-bearing tags must use the quoted form rewritten below.
   if([...line.matchAll(/\bURI\s*=/g)].some(match=>!matches.some(valid=>valid.index===match.index)))throw failure('MANIFEST');
-  let output=line;for(const match of matches)output=output.replace(match[0],'URI="'+await wrap(match[1])+'"');
+  const hls=/^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF|IMAGE-STREAM-INF|RENDITION-REPORT):/.test(entry);
+  let output=line;for(const match of matches)output=output.replace(match[0],'URI="'+await wrap(match[1],hls)+'"');
   lines.push(output);
  }
  return lines.join('\n');
@@ -176,8 +188,21 @@ export async function handleOwnedClientMedia(request,env){
   if(!configured(env))throw failure('MEDIA_TOKEN',403);
   const origin=new URL(request.url).origin,payload=await unseal(token,env,origin),range=request.headers.get('range');
   if(range&&(!/^bytes=\d*-\d*$/.test(range)||range.length>100))throw failure('RANGE',416);
-  const result=await ownedFetch(payload.url,env,{method:request.method,range,signal:request.signal}),response=result.response;
-  if(!response.ok){cancelBody(response);result.cancel();return Response.json({error:'المصدر رفض التشغيل (HTTP '+response.status+').',code:'MEDIA_HTTP',httpStatus:response.status},{status:response.status>=400?response.status:502,headers:{...baseHeaders,...headers}});}
+  const result=await ownedFetch(payload.url,env,{method:request.method,range:payload.hls?null:range,signal:request.signal}),response=result.response;
+  if(!response.ok){
+   if(response.status===459){
+    let stage='relay';
+    try{
+     if(/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')||'')){
+      const error=JSON.parse(decoder.decode(await readBytes(response.body,4096,result.signal,1000)));
+      if(error.code==='MEDIA_HTTP'&&error.httpStatus===459)stage='provider';
+     }
+    }catch{}
+    console.warn('abbeedo playback status=459 stage='+stage);
+   }
+   cancelBody(response);result.cancel();
+   return Response.json({error:'المصدر رفض التشغيل (HTTP '+response.status+').',code:'MEDIA_HTTP',httpStatus:response.status},{status:response.status>=400?response.status:502,headers:{...baseHeaders,...headers}});
+  }
   const type=response.headers.get('content-type')||'application/octet-stream',output=publicHeaders(request,type);
   if(/mpegurl/i.test(type)&&request.method!=='HEAD'){
    try{const source=decoder.decode(await readBytes(response.body,2*1024*1024,result.signal,12000)),body=await rewriteManifest(source,payload.exp,env,origin);output.set('Content-Type','application/vnd.apple.mpegurl');return new Response(body,{headers:output});}

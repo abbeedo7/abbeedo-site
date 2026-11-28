@@ -46,6 +46,7 @@ test('media uses the same source policy classification and preserves ordinary HT
   [403,{server:'cloudflare','content-type':'text/html'},502,'UPSTREAM_BLOCKED'],
   [403,{server:'cloudflare','content-type':'application/json'},403,'MEDIA_HTTP'],
   [401,{server:'cloudflare','content-type':'text/html'},401,'MEDIA_HTTP'],
+  [459,{'content-type':'text/plain'},459,'MEDIA_HTTP'],
  ]){
   const env=fixture(upstreamStatus,headers);
   const resolution=await handleClient(clientRequest({op:'resolve',account,kind:'movie',id:'7'}),env);
@@ -58,4 +59,26 @@ test('provider account rejection remains an authentication error',async()=>{
  const env={CLIENT_ALLOWED_HOSTS:'provider.example',CLIENT_FETCH:async()=>Response.json({user_info:{auth:0,status:'Disabled'}})};
  const response=await handleClient(clientRequest({op:'auth',account}),env);
  assert.equal(response.status,401);assert.equal((await response.json()).code,'AUTH');
+});
+
+test('HLS byte probes return a full playlist while segment ranges are forwarded',async()=>{
+ const ranges=[];
+ const env={CLIENT_SECRET:'c'.repeat(64),CLIENT_FETCH:async(url,{headers})=>{
+  const incoming=new Headers(headers).get('range');
+  ranges.push(incoming);
+  if(url.endsWith('watch-demo.m3u8')){
+   if(incoming)return new Response('#E',{status:206,headers:{'Content-Type':'application/vnd.apple.mpegurl'}});
+   return new Response('#EXTM3U\n#EXTINF:2,\nwatch-demo0.ts\n#EXT-X-ENDLIST\n',{headers:{'Content-Type':'application/vnd.apple.mpegurl'}});
+  }
+  return new Response(new Uint8Array([71,2]),{status:206,headers:{'Content-Type':'video/mp2t','Content-Range':'bytes 0-1/500'}});
+ }};
+ const data=await (await handleClient(clientRequest({op:'resolve',kind:'live',account:{mode:'direct',url:origin+'/watch-demo.m3u8'}}),env)).json();
+ const playlist=await handleClientMedia(new Request(data.url,{headers:{Range:'bytes=0-1'}}),env);
+ assert.equal(playlist.status,200);
+ const segment=(await playlist.text()).split('\n').find(line=>line.startsWith(origin+'/api/media?'));
+ assert.ok(segment);
+ const response=await handleClientMedia(new Request(segment,{headers:{Range:'bytes=0-1'}}),env);
+ assert.equal(response.status,206);
+ assert.equal(response.headers.get('content-range'),'bytes 0-1/500');
+ assert.deepEqual(ranges,[null,'bytes=0-1']);
 });
