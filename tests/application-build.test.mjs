@@ -5,23 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import {buildApplication,applicationServiceWorker} from '../scripts/build-application.mjs';
-import {directLivePlaylist} from '../application/public/app/player.js';
 
 const projectRoot=path.resolve(import.meta.dirname,'..');
-
-test('Safari playback opens only the resolved playlist for the current provider and channel',()=>{
-  const provider='http://provider.example:2052';
-  const account={mode:'provider',username:'fixture',password:'x/y + '};
-  const item={kind:'live',id:'live:37'};
-  const address=provider+'/live/fixture/x%2Fy%20%2B%20/37.m3u8';
-  const primary={sourceUrl:address.replace('.m3u8','.ts')};
-  assert.equal(directLivePlaylist(item,{...primary,alternatives:[{sourceUrl:address}]},account,provider),address);
-  for(const sourceUrl of [primary.sourceUrl,address+'?extra=1',address.replace('37.m3u8','38.m3u8'),address.replace('fixture','other'),address.replace('provider.example','elsewhere.example')]){
-    assert.equal(directLivePlaylist(item,{sourceUrl},account,provider),null);
-  }
-  assert.equal(directLivePlaylist({...item,kind:'movie'},{sourceUrl:address},account,provider),null);
-  assert.equal(directLivePlaylist(item,{sourceUrl:address},{...account,mode:'xtream',server:'http://elsewhere.example'},provider),null);
-});
 
 test('combined application build preserves storefront, PWA identity, required assets and isolated streaming backend',async()=>{
   const output=await fs.mkdtemp(path.join(os.tmpdir(),'abbeedo-app-build-'));

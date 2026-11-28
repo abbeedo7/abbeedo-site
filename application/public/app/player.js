@@ -43,20 +43,6 @@ export function boundedAlternatives(source = {}) {
   return output;
 }
 
-export function directLivePlaylist(item, source, account, providerOrigin) {
-  if (!source || !account || item?.kind !== 'live') return null;
-  const mode = account.mode || 'provider';
-  if (mode !== 'provider' && !(mode === 'xtream' && typeof account.server === 'string' && account.server.replace(/\/$/, '') === providerOrigin)) return null;
-  const id = String(item.providerId || item.id || '').replace(/^live:/, '');
-  const username = account.username ?? account.user, password = account.password;
-  if (!/^[a-z0-9_-]+$/i.test(id) || typeof username !== 'string' || !username || typeof password !== 'string' || !password) return null;
-  const path = [username.slice(0, 512), password.slice(0, 512), id + '.m3u8'].map(encodeURIComponent).join('/');
-  const address = providerOrigin + '/live/' + path;
-  // Match only a playlist the resolver issued for this exact account and channel.
-  const candidates = Array.isArray(source?.alternatives) ? source.alternatives : [];
-  return [source, ...candidates].some(candidate => candidate?.sourceUrl === address) ? address : null;
-}
-
 export function playableRate(rate, live = false) {
   if (live) return 1;
   const value = Number(rate); if (!RATES.includes(value)) throw new RangeError('Unsupported playback rate'); return value;

@@ -49,4 +49,3 @@ body.large-text .home-card{height:auto;min-height:100px}
 
 /* Keep the poster hit target stable while artwork loads or falls back. */
 .poster-button *{pointer-events:none}
-#safari-play{margin-block:5px 3px}
