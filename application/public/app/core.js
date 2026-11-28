@@ -1,6 +1,7 @@
 import {Vault, VaultError} from './storage.js';
 import {isNative, nativeRequest, nativeFetch, hasDesktopClient, desktopClientFetch} from './native.js';
 export {Vault, VaultError};
+export const isDirectHTTP = globalThis.document?.documentElement.dataset.transport === 'direct-http' && globalThis.location?.protocol === 'http:';
 
 export const BRAND = Object.freeze({name: 'ابوناصر TV', name_ar: 'ابوناصر TV', name_en: 'abbeedo TV', phone: '0571514382', whatsapp: 'https://wa.me/966571514382', version: '1.2.4', tagline: 'عالمك من الترفيه'});
 export function brandName(language = 'ar') { return language === 'ar' ? BRAND.name_ar : BRAND.name_en; }
@@ -178,10 +179,14 @@ function nativeProviderFetch(url, options = {}) {
 
 export class ApiClient {
   constructor({base = globalThis.ABUNASSER_CONFIG?.apiBase || (globalThis.ABUNASSER_CONFIG?.apiOrigin ? globalThis.ABUNASSER_CONFIG.apiOrigin.replace(/\/$/, '') + '/api/client' : '/api/client'), fetch: fetchImpl = null, vault = null, timeout = 7000, onStatus = () => {}} = {}) {
-    this.base = base; this.desktopClient = !fetchImpl && hasDesktopClient(); this.fetch = fetchImpl || (this.desktopClient ? desktopClientFetch : isNative() ? nativeAPIFetch : globalThis.fetch?.bind(globalThis)); this.vault = vault || new Vault({namespace: 'catalog-cache'}); this.timeout = timeout; this.onStatus = onStatus; this.memory = new Map(); this.detailsCache = new Map(); this.lastStatus = {}; this.timings = {};
+    this.base = base; this.desktopClient = !fetchImpl && hasDesktopClient(); this.fetch = fetchImpl || (this.desktopClient ? desktopClientFetch : isNative() ? nativeAPIFetch : globalThis.fetch?.bind(globalThis)); this.vault = vault || new Vault({namespace: 'catalog-cache', sessionOnly: isDirectHTTP}); this.timeout = timeout; this.onStatus = onStatus; this.memory = new Map(); this.detailsCache = new Map(); this.lastStatus = {}; this.timings = {};
   }
   _status(kind, value) { this.lastStatus[kind] = {...this.lastStatus[kind], ...value}; this.onStatus(kind, this.lastStatus[kind]); }
   async _response(payload, clock) {
+    if (isDirectHTTP) {
+      if (!['provider', 'xtream'].includes(payload.account.mode)) throw new ApiError('استخدم بيانات اشتراك أبوناصر أو Xtream Codes.', {code: 'DIRECT_ACCOUNT'});
+      return this._directResponse(payload, clock);
+    }
     if (!this.fetch) throw new ApiError('الاتصال غير متاح في هذا الجهاز.', {code: 'FETCH_UNAVAILABLE'});
     // Desktop IPC returns a bounded complete catalogue; allow its main process
     // read deadline before the renderer starts parsing the returned NDJSON.
@@ -201,15 +206,16 @@ export class ApiClient {
   }
   async _directResponse(payload, clock) {
     const account = payload.account;
+    const canUseHTTP = isNative() || isDirectHTTP;
     const download = async (address, text = false, headers = {}) => {
-      const url = safeURL(address); if (!url || !isNative() && url.protocol !== 'https:') throw new ApiError('العنوان غير مهيأ في وسيط الموقع. الاتصال المباشر في المتصفح يحتاج HTTPS ودعم CORS من المزود.', {code: 'DIRECT_HTTPS_REQUIRED', canDirect: true});
+      const url = safeURL(address); if (!url || !canUseHTTP && url.protocol !== 'https:') throw new ApiError('العنوان غير مهيأ في وسيط الموقع. الاتصال المباشر في المتصفح يحتاج HTTPS ودعم CORS من المزود.', {code: 'DIRECT_HTTPS_REQUIRED', canDirect: true});
       const directFetch = isNative() ? nativeProviderFetch : this.fetch;
       let response; try { response = await clock.race(directFetch(url.href, {signal: clock.signal, headers, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store'})); } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(isNative() ? 'تعذر اتصال الآيفون بالمزود. تحقق من العنوان والاشتراك.' : 'لم يسمح المزود باتصال المتصفح المباشر. يلزم تفعيل CORS أو تهيئة عنوان المزود في وسيط الموقع.', {code: isNative() ? 'DIRECT_NETWORK' : 'DIRECT_CORS', cause: error}); }
       if (!response.ok) throw new ApiError(`رفض المصدر الاتصال المباشر (HTTP ${response.status}).`, {code: `HTTP_${response.status}`, status: response.status});
       return clock.race(text ? response.text() : response.json());
     };
     const respond = data => new Response(JSON.stringify(data), {headers: {'Content-Type': 'application/json'}});
-    const directSource = address => { const url = safeURL(address); if (!url || !isNative() && url.protocol !== 'https:') throw new ApiError('تشغيل المصدر في المتصفح يحتاج HTTPS أو وسيطًا مهيأ.', {code: 'DIRECT_HTTPS_REQUIRED'}); return {url: url.href, sourceUrl: url.href, mime: mimeForURL(url.href), alternatives: [], nativePreferred: isNative()}; };
+    const directSource = address => { const url = safeURL(address); if (!url || !canUseHTTP && url.protocol !== 'https:') throw new ApiError('تشغيل المصدر في المتصفح يحتاج HTTPS أو وسيطًا مهيأ.', {code: 'DIRECT_HTTPS_REQUIRED'}); return {url: url.href, sourceUrl: url.href, mime: mimeForURL(url.href), alternatives: [], nativePreferred: isNative()}; };
     if (account.mode === 'stalker') {
       if (!isNative()) throw new ApiError('يحتاج اشتراك Stalker إلى تهيئة عنوانه في وسيط الموقع؛ لا يتيح المتصفح رؤوس MAC المطلوبة مباشرة.', {code: 'HOST_NOT_ALLOWED', canDirect: false});
       if (!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(account.mac)) throw new ApiError('عنوان MAC غير صالح.', {code: 'INVALID_MAC'});
@@ -242,7 +248,7 @@ export class ApiClient {
       if (payload.op === 'details') return respond({info: payload.item || {}, episodes: {}});
       if (payload.op === 'epg') return respond({programs: []});
     }
-    const server = safeURL(account.server); if (!server || !isNative() && server.protocol !== 'https:') throw new ApiError('أضف عنوان HTTPS أو هيئ هذا المزود في وسيط الموقع.', {code: 'DIRECT_HTTPS_REQUIRED', canDirect: true});
+    const server = safeURL(account.server); if (!server || !canUseHTTP && server.protocol !== 'https:') throw new ApiError('أضف عنوان HTTPS أو هيئ هذا المزود في وسيط الموقع.', {code: 'DIRECT_HTTPS_REQUIRED', canDirect: true});
     const endpoint = (action = '', extra = {}) => { const url = new URL(server); url.pathname = url.pathname.replace(/\/$/, '') + '/player_api.php'; url.search = ''; url.searchParams.set('username', account.username); url.searchParams.set('password', account.password); if (action) url.searchParams.set('action', action); for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value); return url; };
     const stream = (kind, id, extension) => { const url = new URL(server); url.pathname = url.pathname.replace(/\/$/, '') + '/' + [kind === 'episode' ? 'series' : kind, account.username, account.password, `${id}.${extension}`].map(encodeURIComponent).join('/'); url.search = ''; url.hash = ''; return url.href; };
     if (payload.op === 'auth') { const data = await download(endpoint()); if (String(data.user_info?.auth) !== '1' || data.user_info.status && !/^active$/i.test(data.user_info.status)) throw new ApiError('بيانات الدخول غير صحيحة أو الاشتراك غير نشط.', {code: 'ACCOUNT_REJECTED', status: 401}); return respond({userInfo: data.user_info, serverInfo: data.server_info || {}}); }
@@ -260,7 +266,7 @@ export class ApiClient {
       // Reconstruct generated routes from the current password; a cache scope
       // intentionally does not change when an account password is renewed.
       const generated = ['provider', 'xtream', 'auto'].includes(account.mode) && /^(?:live|movie|series)$/.test(kind) && /^\d+$/.test(String(payload.id));
-      const source = generated ? stream(kind, payload.id, extension) : item.url, url = safeURL(source); if (!url || !isNative() && url.protocol !== 'https:') throw new ApiError('رابط الوسائط المباشر يحتاج HTTPS.', {code: 'DIRECT_HTTPS_REQUIRED'});
+      const source = generated ? stream(kind, payload.id, extension) : item.url, url = safeURL(source); if (!url || !canUseHTTP && url.protocol !== 'https:') throw new ApiError('رابط الوسائط المباشر يحتاج HTTPS.', {code: 'DIRECT_HTTPS_REQUIRED'});
       return respond({url: url.href, sourceUrl: url.href, mime: mimeForURL(url.href), nativePreferred: isNative(), alternatives: generated && kind === 'live' ? [stream(kind, payload.id, extension === 'ts' ? 'm3u8' : 'ts')].map(address => ({url: address, sourceUrl: address, mime: mimeForURL(address)})) : []});
     }
     throw new ApiError('العملية غير مدعومة.', {code: 'INVALID_OPERATION'});

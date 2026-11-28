@@ -35,23 +35,26 @@ self.addEventListener('fetch',event=>{
 ${offlineWorker}
 `;
 }
-export async function buildApplication({projectRoot,outputRoot}){
+export async function buildApplication({projectRoot,outputRoot,directHTTP=false}){
  if(!projectRoot||!outputRoot)throw new Error('Explicit project and output paths are required');
  const source=path.join(projectRoot,'application'),frontend=path.join(source,'public'),staticDir=path.join(outputRoot,'static'),functionDir=path.join(outputRoot,'functions/api.func');
  const metadata=JSON.parse(await fs.readFile(path.join(source,'application.json'),'utf8'));
- await fs.mkdir(staticDir,{recursive:true});await fs.mkdir(functionDir,{recursive:true});
+ await fs.mkdir(staticDir,{recursive:true});
+ const appPath=directHTTP?'/index.html':'/app.html';
  const appFiles=await files(frontend),copied=[];
  for(const file of appFiles){
   const relative=path.relative(frontend,file);if(relative==='sw.js')continue;
-  const destination=path.join(staticDir,relative==='index.html'?'app.html':relative);
+  if(directHTTP&&/^(?:pair|watch)\.(?:html|js|css)$|^watch-media\.js$/.test(relative))continue;
+  const target=relative==='index.html'?appPath.slice(1):relative;
+  const destination=path.join(staticDir,target);
   await fs.mkdir(path.dirname(destination),{recursive:true});await fs.copyFile(file,destination);
-  copied.push('/'+(relative==='index.html'?'app.html':relative).replaceAll(path.sep,'/'));
+  copied.push('/'+target.replaceAll(path.sep,'/'));
  }
  await build({entryPoints:[path.join(frontend,'app/appearance-bootstrap.js')],outfile:path.join(staticDir,'assets/appearance-bootstrap.js'),bundle:true,format:'iife',platform:'browser',target:'es2020',minify:true});
  copied.push('/assets/appearance-bootstrap.js');
  for(const filename of ['manifest.webmanifest','manifest.en.webmanifest']){
   const destination=path.join(staticDir,filename),manifest=JSON.parse(await fs.readFile(destination,'utf8'));
-  manifest.id='/app';manifest.scope='/';manifest.start_url='/app?source=installed';
+  manifest.id=directHTTP?'/':'/app';manifest.scope='/';manifest.start_url=directHTTP?'/':'/app?source=installed';
   await fs.writeFile(destination,JSON.stringify(manifest,null,2)+'\n');
  }
  const shell=copied.filter(file=>!file.includes('watch-demo')&&!['/sw.js','/version.json','/pair.html','/pair.js','/pair.css','/watch.html','/watch.js','/watch.css','/watch-media.js'].includes(file));
@@ -60,11 +63,20 @@ export async function buildApplication({projectRoot,outputRoot}){
  for(const file of copied){
   const target=path.join(staticDir,file.slice(1));
   if(file.startsWith('/app/')&&/\.(?:m?js)$/.test(file))await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
-  else if(file==='/app.html')await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
+  else if(file===appPath){
+   let html=await fs.readFile(target,'utf8');
+   if(directHTTP){
+    const policy="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data: blob:; connect-src 'self' http: https:; media-src 'self' http: https: blob:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'none'";
+    html=html.replace('<html ', '<html data-transport="direct-http" ').replace('<head>', '<head>\n<meta http-equiv="Content-Security-Policy" content="'+policy+'">');
+   }
+   await fs.writeFile(target,versionHTMLAssets(html,revision));
+  }
  }
+ if(directHTTP)return {staticDir,appPath,version:metadata.version,revision};
+ await fs.mkdir(functionDir,{recursive:true});
  const cache='abunasser-apple-web-1-'+revision,offlineWorker=await fs.readFile(path.join(source,'scripts/offline-service-worker.js'),'utf8');
  await fs.writeFile(path.join(staticDir,'sw.js'),applicationServiceWorker({cache,shell,offlineWorker}));
  await build({entryPoints:[path.join(source,'vercel/handler.mjs')],outfile:path.join(functionDir,'index.mjs'),bundle:true,format:'esm',platform:'node',target:'node22',define:{__ABBEEDO_VERSION__:JSON.stringify(metadata.version)},banner:{js:"import {createRequire as __createRequire} from 'node:module'; const require=__createRequire(import.meta.url);"}});
  await fs.writeFile(path.join(functionDir,'.vc-config.json'),JSON.stringify({runtime:'nodejs22.x',handler:'index.mjs',launcherType:'Nodejs',maxDuration:300,supportsResponseStreaming:true},null,2)+'\n');
- return {staticDir,functionDir,appPath:'/app.html',cache,version:metadata.version,shell,revision};
+ return {staticDir,functionDir,appPath,cache,version:metadata.version,shell,revision};
 }

@@ -1,4 +1,13 @@
 import {nativeTVInfo} from './tv-network.js';
+
+export const IPHONE_INSTALL_URL = 'http://abbeedo-iphone.surge.sh/';
+
+export function iPhoneBrowserInstallURL(scope = globalThis) {
+  const {userAgent, platform} = scope.navigator || {};
+  const iPhone = /\biPhone\b/i.test(String(userAgent || '')) || platform === 'iPhone';
+  return iPhone && !isAppContext(scope) ? IPHONE_INSTALL_URL : null;
+}
+
 // Runtime presentation only: an installed launch is detected from the browser,
 // never from a URL flag or a value saved by an earlier visit.
 export function isAppContext(scope = globalThis) {
