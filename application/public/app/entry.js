@@ -1,6 +1,6 @@
 import {configureTVPresentation} from './tv-presentation.js';
 import {startVisualEffects} from './glitch.js?site=2.1';
-import {IPHONE_SHARE_PATH, iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
+import {IPHONE_INSTALL_URL, iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
 import {SHARED_ACCENT_KEY,getSharedAccent,appearanceHandoffURL} from './shared-accent.js';
 import {RELEASE_INDEX} from './distribution.js?site=2.0';
 import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseInitialLanguage,openPublicPreferences,text} from './preferences.js';
@@ -87,7 +87,56 @@ function openIfInstalled(){
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();if(nativeDownload||installTarget)return;pendingInstall=event;if(!starting)installButton.hidden=false;});
 window.addEventListener('appinstalled',()=>{if(nativeDownload)return;pendingInstall=null;installButton.hidden=true;setStatus('تمت الإضافة. افتح «ابوناصر TV» من أيقونته على الشاشة الرئيسية.','Added. Open abbeedo TV from its Home Screen icon.');});
 installButton.addEventListener('click',async()=>{if(!pendingInstall)return;const prompt=pendingInstall;pendingInstall=null;installButton.disabled=true;try{await prompt.prompt();const choice=await prompt.userChoice;if(choice?.outcome==='accepted')setStatus('بعد اكتمال الإضافة، افتح التطبيق من أيقونته على الشاشة الرئيسية.','Once added, open the app from its Home Screen icon.');}catch{setStatus('افتح قائمة المتصفح واختر «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق».','Open the browser menu and choose Add to Home Screen or Install app.');}finally{installButton.disabled=false;installButton.hidden=!pendingInstall;}});
-document.getElementById('copy-install-link').addEventListener('click',async()=>{const appURL=directEdition?new URL('/',location.href).href:new URL('/app',location.href).href;const address=appearanceHandoffURL(appURL);let copied=false;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(address);copied=true;}}catch{}if(!copied){const input=document.createElement('textarea');input.value=address;input.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.append(input);input.select();try{copied=document.execCommand('copy');}catch{}input.remove();}setStatus(...(copied?['تم نسخ الرابط. افتحه في Safari ثم أضفه إلى الشاشة الرئيسية.','Link copied. Open it in Safari, then add it to your Home Screen.']:['تعذر نسخ الرابط. انسخه من شريط العنوان وافتحه في Safari.','Could not copy. Copy it from the address bar and open it in Safari.']));});
+async function copyLink(address,container=document.body){
+  try{
+    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(address);return true;}
+  }catch{}
+  const previous=document.activeElement;
+  const input=document.createElement('textarea');
+  input.value=address;
+  input.readOnly=true;
+  input.style.cssText='position:fixed;top:0;left:0;opacity:0';
+  container.append(input);
+  input.select();
+  try{return document.execCommand('copy');}catch{return false;}
+  finally{input.remove();previous?.focus({preventScroll:true});}
+}
+document.getElementById('copy-install-link').addEventListener('click',async()=>{
+  const appURL=directEdition?new URL('/',location.href).href:new URL('/app',location.href).href;
+  const copied=await copyLink(appearanceHandoffURL(appURL));
+  setStatus(...(copied?['تم نسخ الرابط. افتحه في Safari ثم أضفه إلى الشاشة الرئيسية.','Link copied. Open it in Safari, then add it to your Home Screen.']:['تعذر نسخ الرابط. انسخه من شريط العنوان وافتحه في Safari.','Could not copy. Copy it from the address bar and open it in Safari.']));
+});
+function bindIPhoneShare(opener){
+  const menu=document.getElementById('iphone-share-menu');
+  const close=document.getElementById('iphone-share-close');
+  const email=document.getElementById('iphone-share-email');
+  const copy=document.getElementById('iphone-share-copy');
+  const feedback=document.getElementById('iphone-share-feedback');
+  const manual=document.getElementById('iphone-share-url');
+  const encodedURL=encodeURIComponent(IPHONE_INSTALL_URL);
+  manual.value=IPHONE_INSTALL_URL;
+  document.getElementById('iphone-share-whatsapp').href='https://wa.me/?text='+encodedURL;
+  opener.setAttribute('aria-haspopup','dialog');
+  opener.setAttribute('aria-controls',menu.id);
+  opener.onclick=()=>{
+    document.getElementById('iphone-share-title').textContent=text('مشاركة رابط أبوناصر','Share the abbeedo link');
+    close.textContent=text('إغلاق','Close');
+    email.textContent=text('البريد الإلكتروني','Email');
+    copy.textContent=text('نسخ الرابط','Copy link');
+    email.href='mailto:?subject='+encodeURIComponent(text('أبوناصر TV','abbeedo TV'))+'&body='+encodedURL;
+    manual.setAttribute('aria-label',text('رابط أبوناصر','abbeedo link'));
+    manual.hidden=feedback.hidden=true;
+    menu.showModal();
+  };
+  close.onclick=()=>menu.close();
+  copy.onclick=async()=>{
+    const copied=await copyLink(IPHONE_INSTALL_URL,menu);
+    feedback.textContent=copied?text('تم نسخ الرابط.','Link copied.'):text('انسخ الرابط الظاهر أدناه.','Copy the link below.');
+    feedback.hidden=false;
+    manual.hidden=copied;
+    if(!copied){manual.focus();manual.select();}
+  };
+}
 async function refreshWindowsDownloads(){const notice=document.getElementById('download-status'),retry=document.getElementById('retry-download-check');retry.hidden=true;downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];notice.textContent=text(...downloadWords);try{const response=await fetch(RELEASE_INDEX,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Unavailable');const release=await response.json();let available=false;for(const [key,id]of [['setup','windows-download'],['portable','windows-portable']]){const ready=release.windows?.[key]?.available===true;document.getElementById(id).setAttribute('aria-disabled',String(!ready));if(key==='setup')available=ready;}downloadWords=available?['نسخة ويندوز جاهزة للتحميل.','Windows download is ready.']:['التحميل غير متاح مؤقتًا. أعد المحاولة بعد قليل.','Downloads are temporarily unavailable. Please try again shortly.'];retry.hidden=available;}catch{downloadWords=['تعذر التحقق من رابط التحميل. تحقق من الاتصال ثم أعد المحاولة.','Could not check downloads. Check your connection and retry.'];retry.hidden=false;}notice.textContent=text(...downloadWords);}
 for(const id of ['windows-download','windows-portable'])document.getElementById(id).addEventListener('click',event=>{if(event.currentTarget.getAttribute('aria-disabled')==='true')event.preventDefault();});
 document.getElementById('retry-download-check').addEventListener('click',refreshWindowsDownloads);
@@ -103,7 +152,7 @@ if(!openIfInstalled()){
     gateAction.type='button';
     gateAction.id='iphone-share';
     gateAction.className='primary';
-    gateAction.onclick=()=>location.assign('https://www.abbeedo.com'+IPHONE_SHARE_PATH);
+    bindIPhoneShare(gateAction);
   }else if(platform==='windows')refreshWindowsDownloads();
   if(gateAction){
     gate.querySelector('.install-buttons').append(gateAction);
