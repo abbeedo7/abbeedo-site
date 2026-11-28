@@ -3,6 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 import {icon,ICON_NAMES} from '../src/icons.mjs';
+import {IPHONE_INSTALL_URL,IPHONE_SHARE_PATH} from '../application/public/app/install-gate.js';
 import {buildApplication} from './build-application.mjs';
 const root=path.resolve(import.meta.dirname,'..'),out=path.join(root,'.vercel/output'),staticDir=path.join(out,'static');
 const config=JSON.parse(await fs.readFile(path.join(root,'site-config.json'),'utf8'));
@@ -23,10 +24,15 @@ const glyphs={
 };
 function artwork(name){if(glyphs[name])return '<svg class="app-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+glyphs[name]+'</svg>';if(!ICON_NAMES.includes(name))throw Error('Missing icon: '+name);return icon(name);}
 const layout=await fs.readFile(path.join(root,'src/layout.html'),'utf8');
-for(const [name,target,title,page] of [['index.html','index.html','ابوناصر · اشتراكات وتطبيقات','home'],['apps.html','apps/index.html','التطبيقات والتحميل · ابوناصر','apps']]){
+const pages=[
+ ['index.html','index.html','ابوناصر · اشتراكات وتطبيقات','home','/'],
+ ['apps.html','apps/index.html','التطبيقات والتحميل · ابوناصر','apps','/apps'],
+ ['iphone-share.html',IPHONE_SHARE_PATH.slice(1)+'/index.html','مشاركة ابوناصر TV','iphone-share',IPHONE_SHARE_PATH]
+];
+for(const [name,target,title,page,route] of pages){
  const body=await fs.readFile(path.join(root,'src',name),'utf8');
  let text=layout.replace('{{BODY}}',body);
- const replacements={TITLE:title,PAGE:page,CANONICAL:config.domain+(page==='apps'?'/apps':'/'),DOMAIN:config.domain,HASH:revision,PHONE:config.phone,WHATSAPP:config.whatsapp,PRICE:config.yearly_price_sar,SUBSCRIBE_URL:config.whatsapp+'?text='+encodeURIComponent('أرغب بالاشتراك في ابوناصر TV')};
+ const replacements={TITLE:title,PAGE:page,CANONICAL:config.domain+route,DOMAIN:config.domain,HASH:revision,PHONE:config.phone,WHATSAPP:config.whatsapp,PRICE:config.yearly_price_sar,IPHONE_INSTALL_URL,SUBSCRIBE_URL:config.whatsapp+'?text='+encodeURIComponent('أرغب بالاشتراك في ابوناصر TV')};
  for(const [key,value]of Object.entries(replacements))text=text.replaceAll('{{'+key+'}}',escape(value));
  text=text.replace(/\{\{ICON:([a-z_]+)\}\}/g,(_,key)=>artwork(key));
  if(/\{\{[A-Z]/.test(text))throw Error('Unresolved page template');
@@ -55,6 +61,7 @@ const routes=[
  {src:'^/downloads/windows-portable\\.exe$',dest:'/download?file=portable'},
  {src:'^/open$',status:307,headers:{Location:'/app',...noCache}},
  {src:'^/app/?$',headers:{'Cache-Control':'no-cache, max-age=0, must-revalidate'},dest:'/app.html'},
+ {src:'^'+IPHONE_SHARE_PATH+'/?$',headers:{'Cache-Control':'no-cache, max-age=0, must-revalidate'},dest:IPHONE_SHARE_PATH+'/index.html'},
  {src:'^/$',has:[{type:'query',key:'source',value:'installed'}],headers:{'Cache-Control':'no-cache, max-age=0, must-revalidate'},dest:'/app.html'},
  {src:'^/api(?:/.*)?$',headers:noCache,dest:'/api'},
  {src:'^/(?:site-version\\.json|sw\\.js|manifest(?:\\.en)?\\.webmanifest|version\\.json)$',headers:{...noCache,'Service-Worker-Allowed':'/'},continue:true},

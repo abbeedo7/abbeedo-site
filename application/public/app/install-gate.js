@@ -1,6 +1,7 @@
 import {nativeTVInfo} from './tv-network.js';
 
 export const IPHONE_INSTALL_URL = 'http://abbeedo-iphone.surge.sh/';
+export const IPHONE_SHARE_PATH = '/share/iphone';
 
 export function iPhoneBrowserInstallURL(scope = globalThis) {
   const {userAgent, platform} = scope.navigator || {};

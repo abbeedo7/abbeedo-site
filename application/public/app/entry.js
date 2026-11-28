@@ -1,6 +1,6 @@
 import {configureTVPresentation} from './tv-presentation.js';
 import {startVisualEffects} from './glitch.js?site=2.1';
-import {iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
+import {IPHONE_SHARE_PATH, iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
 import {SHARED_ACCENT_KEY,getSharedAccent,appearanceHandoffURL} from './shared-accent.js';
 import {RELEASE_INDEX} from './distribution.js?site=2.0';
 import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseInitialLanguage,openPublicPreferences,text} from './preferences.js';
@@ -103,11 +103,7 @@ if(!openIfInstalled()){
     gateAction.type='button';
     gateAction.id='iphone-share';
     gateAction.className='primary';
-    gateAction.setAttribute('aria-controls','install-status');
-    gateAction.onclick=()=>setStatus(
-      'في Safari، اضغط أيقونة المشاركة في شريط المتصفح، أو افتح قائمة الصفحة واختر «مشاركة». ثم اختر «إضافة إلى الشاشة الرئيسية».',
-      'In Safari, tap Share in the toolbar, or open the page menu and choose Share. Then tap Add to Home Screen.'
-    );
+    gateAction.onclick=()=>location.assign('https://www.abbeedo.com'+IPHONE_SHARE_PATH);
   }else if(platform==='windows')refreshWindowsDownloads();
   if(gateAction){
     gate.querySelector('.install-buttons').append(gateAction);
