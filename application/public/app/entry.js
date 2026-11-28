@@ -22,7 +22,6 @@ const installButton = document.getElementById('install-button');
 const platform = installationPlatform();
 const nativeDownload = ['android','android-tv','windows'].includes(platform);
 const iPhoneInstallGate = directHTTP && platform.startsWith('ios-');
-let browserPlayback = false;
 let gateAction;
 let pendingInstall=null,starting=false,loadFailed=false,statusWords=null,downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];
 const setStatus=(ar,en)=>{statusWords=[ar,en];status.hidden=false;status.textContent=text(ar,en);};
@@ -34,7 +33,7 @@ function renderGate(){
     if(gateAction)gateAction.textContent=text('افتح صفحة تثبيت الآيفون','Open the iPhone installation page');
     return;
   }
-  if(gateAction)gateAction.textContent=text('تابع المشاهدة في المتصفح','Continue watching in the browser');
+  if(gateAction)gateAction.textContent=text('مشاركة','Share');
   set('install-heading',...(loadFailed?['تعذر فتح التطبيق','Could not open the app']:platform==='windows'?['تطبيق ابوناصر TV لويندوز','abbeedo TV for Windows']:platform==='android-tv'?['تطبيق ابوناصر TV لشاشتك','abbeedo TV for your television']:platform==='android'?['تطبيق ابوناصر TV لأندرويد','abbeedo TV for Android']:['أضف التطبيق لبدء المشاهدة','Add the app to start watching']));
   set('install-intro',...(loadFailed?['تحقق من اتصال الإنترنت، ثم أغلق التطبيق وافتحه مرة أخرى.','Check your internet connection, then close and reopen the app.']:platform==='windows'?['أفلامك ومسلسلاتك والبث المباشر من اشتراكك، في تطبيق على الكمبيوتر.','Your subscription movies, series and live channels in a desktop app.']:nativeDownload?['حمّل التطبيق المخصص لأجهزة أندرويد واستمتع بمحتوى اشتراكك.','Download the Android app to enjoy your subscription content.']:['يعمل ابوناصر TV من أيقونته على الشاشة الرئيسية. أضفه أولًا، ثم افتحه من الأيقونة الجديدة.','abbeedo TV opens from its Home Screen icon. Add it first, then open the new icon.']));
   set('install-note',...(platform==='windows'?['استخدم نسخة التثبيت، أو النسخة المحمولة لتشغيل التطبيق دون تثبيت.','Use the installer, or run the single portable EXE without installation.']:platform==='android-tv'?['يدعم Android TV وGoogle TV والتنقل بالريموت. استخدم رابط التحميل نفسه في تطبيق Downloader.','Supports Android TV, Google TV and remote navigation. Use the same link in Downloader.']:platform==='android'?['الملف نفسه يدعم الجوال وأجهزة Android TV وGoogle TV.','The same APK supports phones, Android TV and Google TV.']:['بعد الإضافة، افتح التطبيق من أيقونته لتظهر خيارات الدخول والمشاهدة.','After adding it, open its Home Screen icon to sign in and start watching.']));
@@ -69,7 +68,7 @@ if(!installTarget&&!iPhoneInstallGate&&!readPreferences().chosenLanguage)await c
 renderGate();
 function openIfInstalled(){
   const installed=isAppContext();
-  const canWatchInBrowser=directHTTP&&(!iPhoneInstallGate||browserPlayback);
+  const canWatchInBrowser=directHTTP&&!iPhoneInstallGate;
   if(installTarget||(!installed&&!canWatchInBrowser))return false;
   if(starting)return true;
   starting=true;gate.hidden=true;shell.hidden=false;shell.inert=true;
@@ -102,8 +101,13 @@ if(!openIfInstalled()){
   }else if(iPhoneInstallGate){
     gateAction=document.createElement('button');
     gateAction.type='button';
-    gateAction.id='continue-in-browser';
-    gateAction.onclick=()=>{browserPlayback=true;openIfInstalled();};
+    gateAction.id='iphone-share';
+    gateAction.className='primary';
+    gateAction.setAttribute('aria-controls','install-status');
+    gateAction.onclick=()=>setStatus(
+      'في Safari، اضغط أيقونة المشاركة في شريط المتصفح، أو افتح قائمة الصفحة واختر «مشاركة». ثم اختر «إضافة إلى الشاشة الرئيسية».',
+      'In Safari, tap Share in the toolbar, or open the page menu and choose Share. Then tap Add to Home Screen.'
+    );
   }else if(platform==='windows')refreshWindowsDownloads();
   if(gateAction){
     gate.querySelector('.install-buttons').append(gateAction);
