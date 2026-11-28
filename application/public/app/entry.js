@@ -1,26 +1,40 @@
 import {configureTVPresentation} from './tv-presentation.js';
 import {startVisualEffects} from './glitch.js?site=2.1';
-import {isAppContext, installationPlatform} from './install-gate.js?site=2.1';
+import {iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
 import {SHARED_ACCENT_KEY,getSharedAccent,appearanceHandoffURL} from './shared-accent.js';
 import {RELEASE_INDEX} from './distribution.js?site=2.0';
 import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseInitialLanguage,openPublicPreferences,text} from './preferences.js';
+
+const directEdition = document.documentElement.dataset.transport === 'direct-http';
+const directHTTP = directEdition && location.protocol === 'http:';
+const iPhoneDestination = directEdition ? null : iPhoneBrowserInstallURL();
+const installTarget = iPhoneDestination || (directEdition && !directHTTP ? 'http://'+location.host+'/' : null);
+if (iPhoneDestination) location.replace(iPhoneDestination);
 
 // Apply a saved locale before any labels become visible, including the download page.
 applyClientPreferences();
 configureTVPresentation();
 const visualEffects = startVisualEffects();
-const directEdition = document.documentElement.dataset.transport === 'direct-http';
-const directHTTP = directEdition && location.protocol === 'http:';
 const gate = document.getElementById('install-gate');
 const shell = document.getElementById('app-shell');
 const status = document.getElementById('install-status');
 const installButton = document.getElementById('install-button');
 const platform = installationPlatform();
 const nativeDownload = ['android','android-tv','windows'].includes(platform);
+const iPhoneInstallGate = directHTTP && platform.startsWith('ios-');
+let browserPlayback = false;
+let gateAction;
 let pendingInstall=null,starting=false,loadFailed=false,statusWords=null,downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];
 const setStatus=(ar,en)=>{statusWords=[ar,en];status.hidden=false;status.textContent=text(ar,en);};
 function renderGate(){
   const set=(id,ar,en)=>document.getElementById(id).textContent=text(ar,en);
+  if(installTarget){
+    set('install-heading','تثبيت أبوناصر TV على الآيفون','Install abbeedo TV on iPhone');
+    set('install-intro','افتح صفحة تثبيت الآيفون في Safari، ثم اختر «مشاركة» و«إضافة إلى الشاشة الرئيسية».','Open the iPhone installation page in Safari, then choose Share and Add to Home Screen.');
+    if(gateAction)gateAction.textContent=text('افتح صفحة تثبيت الآيفون','Open the iPhone installation page');
+    return;
+  }
+  if(gateAction)gateAction.textContent=text('تابع المشاهدة في المتصفح','Continue watching in the browser');
   set('install-heading',...(loadFailed?['تعذر فتح التطبيق','Could not open the app']:platform==='windows'?['تطبيق ابوناصر TV لويندوز','abbeedo TV for Windows']:platform==='android-tv'?['تطبيق ابوناصر TV لشاشتك','abbeedo TV for your television']:platform==='android'?['تطبيق ابوناصر TV لأندرويد','abbeedo TV for Android']:['أضف التطبيق لبدء المشاهدة','Add the app to start watching']));
   set('install-intro',...(loadFailed?['تحقق من اتصال الإنترنت، ثم أغلق التطبيق وافتحه مرة أخرى.','Check your internet connection, then close and reopen the app.']:platform==='windows'?['أفلامك ومسلسلاتك والبث المباشر من اشتراكك، في تطبيق على الكمبيوتر.','Your subscription movies, series and live channels in a desktop app.']:nativeDownload?['حمّل التطبيق المخصص لأجهزة أندرويد واستمتع بمحتوى اشتراكك.','Download the Android app to enjoy your subscription content.']:['يعمل ابوناصر TV من أيقونته على الشاشة الرئيسية. أضفه أولًا، ثم افتحه من الأيقونة الجديدة.','abbeedo TV opens from its Home Screen icon. Add it first, then open the new icon.']));
   set('install-note',...(platform==='windows'?['استخدم نسخة التثبيت، أو النسخة المحمولة لتشغيل التطبيق دون تثبيت.','Use the installer, or run the single portable EXE without installation.']:platform==='android-tv'?['يدعم Android TV وGoogle TV والتنقل بالريموت. استخدم رابط التحميل نفسه في تطبيق Downloader.','Supports Android TV, Google TV and remote navigation. Use the same link in Downloader.']:platform==='android'?['الملف نفسه يدعم الجوال وأجهزة Android TV وGoogle TV.','The same APK supports phones, Android TV and Google TV.']:['بعد الإضافة، افتح التطبيق من أيقونته لتظهر خيارات الدخول والمشاهدة.','After adding it, open its Home Screen icon to sign in and start watching.']));
@@ -51,42 +65,54 @@ if(!directEdition&&!readPreferences().chosenLanguage&&isAppContext()){
   try{const {Vault}=await import('./core.js?release=1.2.4');const vault=new Vault({namespace:'interface-v1'});const saved=await vault.get('ui',null);migrateVaultPreferences(saved?.settings);}catch{}
   applyClientPreferences();
 }
-if(!readPreferences().chosenLanguage)await chooseInitialLanguage();
+if(!installTarget&&!iPhoneInstallGate&&!readPreferences().chosenLanguage)await chooseInitialLanguage();
 renderGate();
 function openIfInstalled(){
-  if(directEdition ? !directHTTP : !isAppContext())return false;
+  const installed=isAppContext();
+  const canWatchInBrowser=directHTTP&&(!iPhoneInstallGate||browserPlayback);
+  if(installTarget||(!installed&&!canWatchInBrowser))return false;
   if(starting)return true;
   starting=true;gate.hidden=true;shell.hidden=false;shell.inert=true;
   document.documentElement.dataset.launchContext='app';
-  import('./ui.js?release=1.2.4').then(async module=>{await module.appReady;shell.inert=false;}).catch(()=>{
+  Promise.resolve().then(async()=>{
+    if(!readPreferences().chosenLanguage)await chooseInitialLanguage();
+    const module=await import('./ui.js?release=1.2.4');
+    await module.appReady;
+    shell.inert=false;
+  }).catch(()=>{
     starting=false;loadFailed=true;gate.hidden=false;shell.hidden=true;shell.inert=true;
     document.getElementById('install-instructions').hidden=true;document.getElementById('install-note').hidden=true;renderGate();
   });
   return true;
 }
-window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();if(nativeDownload)return;pendingInstall=event;if(!starting)installButton.hidden=false;});
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();if(nativeDownload||installTarget)return;pendingInstall=event;if(!starting)installButton.hidden=false;});
 window.addEventListener('appinstalled',()=>{if(nativeDownload)return;pendingInstall=null;installButton.hidden=true;setStatus('تمت الإضافة. افتح «ابوناصر TV» من أيقونته على الشاشة الرئيسية.','Added. Open abbeedo TV from its Home Screen icon.');});
 installButton.addEventListener('click',async()=>{if(!pendingInstall)return;const prompt=pendingInstall;pendingInstall=null;installButton.disabled=true;try{await prompt.prompt();const choice=await prompt.userChoice;if(choice?.outcome==='accepted')setStatus('بعد اكتمال الإضافة، افتح التطبيق من أيقونته على الشاشة الرئيسية.','Once added, open the app from its Home Screen icon.');}catch{setStatus('افتح قائمة المتصفح واختر «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق».','Open the browser menu and choose Add to Home Screen or Install app.');}finally{installButton.disabled=false;installButton.hidden=!pendingInstall;}});
-document.getElementById('copy-install-link').addEventListener('click',async()=>{const address=appearanceHandoffURL(new URL('/app',location.href).href);let copied=false;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(address);copied=true;}}catch{}if(!copied){const input=document.createElement('textarea');input.value=address;input.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.append(input);input.select();try{copied=document.execCommand('copy');}catch{}input.remove();}setStatus(...(copied?['تم نسخ الرابط. افتحه في Safari ثم أضفه إلى الشاشة الرئيسية.','Link copied. Open it in Safari, then add it to your Home Screen.']:['تعذر نسخ الرابط. انسخه من شريط العنوان وافتحه في Safari.','Could not copy. Copy it from the address bar and open it in Safari.']));});
+document.getElementById('copy-install-link').addEventListener('click',async()=>{const appURL=directEdition?new URL('/',location.href).href:new URL('/app',location.href).href;const address=appearanceHandoffURL(appURL);let copied=false;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(address);copied=true;}}catch{}if(!copied){const input=document.createElement('textarea');input.value=address;input.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.append(input);input.select();try{copied=document.execCommand('copy');}catch{}input.remove();}setStatus(...(copied?['تم نسخ الرابط. افتحه في Safari ثم أضفه إلى الشاشة الرئيسية.','Link copied. Open it in Safari, then add it to your Home Screen.']:['تعذر نسخ الرابط. انسخه من شريط العنوان وافتحه في Safari.','Could not copy. Copy it from the address bar and open it in Safari.']));});
 async function refreshWindowsDownloads(){const notice=document.getElementById('download-status'),retry=document.getElementById('retry-download-check');retry.hidden=true;downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];notice.textContent=text(...downloadWords);try{const response=await fetch(RELEASE_INDEX,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Unavailable');const release=await response.json();let available=false;for(const [key,id]of [['setup','windows-download'],['portable','windows-portable']]){const ready=release.windows?.[key]?.available===true;document.getElementById(id).setAttribute('aria-disabled',String(!ready));if(key==='setup')available=ready;}downloadWords=available?['نسخة ويندوز جاهزة للتحميل.','Windows download is ready.']:['التحميل غير متاح مؤقتًا. أعد المحاولة بعد قليل.','Downloads are temporarily unavailable. Please try again shortly.'];retry.hidden=available;}catch{downloadWords=['تعذر التحقق من رابط التحميل. تحقق من الاتصال ثم أعد المحاولة.','Could not check downloads. Check your connection and retry.'];retry.hidden=false;}notice.textContent=text(...downloadWords);}
 for(const id of ['windows-download','windows-portable'])document.getElementById(id).addEventListener('click',event=>{if(event.currentTarget.getAttribute('aria-disabled')==='true')event.preventDefault();});
 document.getElementById('retry-download-check').addEventListener('click',refreshWindowsDownloads);
 if(!openIfInstalled()){
   gate.hidden=false;document.documentElement.dataset.launchContext='browser';
-  if(directEdition){
-    document.getElementById('install-instructions').hidden=true;
-    document.getElementById('device-downloads').hidden=true;
-    document.getElementById('install-note').hidden=true;
-    const address=document.createElement('a');
-    address.className='download-primary';
-    address.href='http://'+location.host+'/';
-    address.textContent=text('افتح رابط الآيفون عبر HTTP','Open the iPhone edition over HTTP');
-    document.getElementById('install-buttons').append(address);
+  if(installTarget){
+    for(const id of ['install-instructions','device-downloads','install-note','copy-install-link'])document.getElementById(id).hidden=true;
+    gateAction=document.createElement('a');
+    gateAction.className='download-primary';
+    gateAction.href=installTarget;
+  }else if(iPhoneInstallGate){
+    gateAction=document.createElement('button');
+    gateAction.type='button';
+    gateAction.id='continue-in-browser';
+    gateAction.onclick=()=>{browserPlayback=true;openIfInstalled();};
   }else if(platform==='windows')refreshWindowsDownloads();
+  if(gateAction){
+    gate.querySelector('.install-buttons').append(gateAction);
+    renderGate();
+  }
   if(platform==='android-tv')requestAnimationFrame(()=>document.getElementById('android-download').focus({preventScroll:true}));
   const media=window.matchMedia?.('(display-mode: standalone)');if(media?.addEventListener)media.addEventListener('change',openIfInstalled);else media?.addListener?.(openIfInstalled);
   window.addEventListener('pageshow',openIfInstalled);document.addEventListener('visibilitychange',()=>{if(!document.hidden)openIfInstalled();});
-  if(!directEdition&&'serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  if(!directEdition&&!installTarget&&'serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
 document.documentElement.dataset.installGateReady='true';
 visualEffects.trigger(gate.hidden?shell:gate);
