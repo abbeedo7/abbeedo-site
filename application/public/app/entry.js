@@ -9,6 +9,8 @@ import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseIni
 applyClientPreferences();
 configureTVPresentation();
 const visualEffects = startVisualEffects();
+const directEdition = document.documentElement.dataset.transport === 'direct-http';
+const directHTTP = directEdition && location.protocol === 'http:';
 const gate = document.getElementById('install-gate');
 const shell = document.getElementById('app-shell');
 const status = document.getElementById('install-status');
@@ -44,7 +46,7 @@ window.addEventListener('storage',event=>{if(event.key===SHARED_ACCENT_KEY||even
 window.addEventListener('pageshow',refreshSharedAccent);window.addEventListener('focus',refreshSharedAccent);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSharedAccent();});
 
 // Migrate only public settings from an existing encrypted installation. Never expose account data.
-if(!readPreferences().chosenLanguage&&isAppContext()){
+if(!directEdition&&!readPreferences().chosenLanguage&&isAppContext()){
   gate.hidden=true;
   try{const {Vault}=await import('./core.js?release=1.2.4');const vault=new Vault({namespace:'interface-v1'});const saved=await vault.get('ui',null);migrateVaultPreferences(saved?.settings);}catch{}
   applyClientPreferences();
@@ -52,7 +54,7 @@ if(!readPreferences().chosenLanguage&&isAppContext()){
 if(!readPreferences().chosenLanguage)await chooseInitialLanguage();
 renderGate();
 function openIfInstalled(){
-  if(!isAppContext())return false;
+  if(directEdition ? !directHTTP : !isAppContext())return false;
   if(starting)return true;
   starting=true;gate.hidden=true;shell.hidden=false;shell.inert=true;
   document.documentElement.dataset.launchContext='app';
@@ -71,11 +73,20 @@ for(const id of ['windows-download','windows-portable'])document.getElementById(
 document.getElementById('retry-download-check').addEventListener('click',refreshWindowsDownloads);
 if(!openIfInstalled()){
   gate.hidden=false;document.documentElement.dataset.launchContext='browser';
-  if(platform==='windows')refreshWindowsDownloads();
+  if(directEdition){
+    document.getElementById('install-instructions').hidden=true;
+    document.getElementById('device-downloads').hidden=true;
+    document.getElementById('install-note').hidden=true;
+    const address=document.createElement('a');
+    address.className='download-primary';
+    address.href='http://'+location.host+'/';
+    address.textContent=text('افتح رابط الآيفون عبر HTTP','Open the iPhone edition over HTTP');
+    document.getElementById('install-buttons').append(address);
+  }else if(platform==='windows')refreshWindowsDownloads();
   if(platform==='android-tv')requestAnimationFrame(()=>document.getElementById('android-download').focus({preventScroll:true}));
   const media=window.matchMedia?.('(display-mode: standalone)');if(media?.addEventListener)media.addEventListener('change',openIfInstalled);else media?.addListener?.(openIfInstalled);
   window.addEventListener('pageshow',openIfInstalled);document.addEventListener('visibilitychange',()=>{if(!document.hidden)openIfInstalled();});
-  if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  if(!directEdition&&'serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
 document.documentElement.dataset.installGateReady='true';
 visualEffects.trigger(gate.hidden?shell:gate);

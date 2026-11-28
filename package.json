@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:iphone-http": "node scripts/build-iphone-http.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "node --test api/tests/*.test.mjs tests/*.test.mjs"
   },

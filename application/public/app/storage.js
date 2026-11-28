@@ -1,5 +1,5 @@
-/* Encrypted local data. Browser keys live in IndexedDB as non-extractable
- * CryptoKeys; the iOS shell uses its encrypted file store and Keychain key. */
+/* Browser keys live in IndexedDB as non-extractable CryptoKeys. The iOS shell
+ * uses its encrypted file store. The explicit HTTP edition uses session memory. */
 import {isNative, nativeRequest} from './native.js';
 const databases = new Map();
 const memories = new Map();
@@ -82,15 +82,16 @@ class NativeDriver {
   }
 }
 
-/** get/set/remove/list keys are scoped to namespace. Values are JSON, always encrypted. */
+/** Namespaced JSON storage. The session-only driver never writes to disk. */
 export class Vault {
-  constructor({name = 'abunasser-apple-web', namespace = 'default', memory = false, driver = null} = {}) {
+  constructor({name = 'abunasser-apple-web', namespace = 'default', memory = false, sessionOnly = false, driver = null} = {}) {
     if (typeof namespace !== 'string' || !namespace || namespace.length > 256) throw new VaultError('Invalid namespace', 'INVALID_KEY');
     this.name = name; this.namespace = namespace; this.durable = false; this.fallbackReason = null;
-    this.ready = driver ? Promise.resolve(driver) : this._open(memory);
+    this.ready = driver ? Promise.resolve(driver) : this._open(memory, sessionOnly);
     this.ready.then(value => { this.durable = value.durable; }, () => {});
   }
-  async _open(memory) {
+  async _open(memory, sessionOnly) {
+    if (sessionOnly) return Object.assign(new MemoryDriver(this.name), {sessionOnly: true});
     if (!memory && isNative()) return new NativeDriver(this.name);
     cryptoAPI();
     if (!memory && typeof indexedDB !== 'undefined') {
@@ -104,7 +105,7 @@ export class Vault {
   async _driver() { let driver = await this.ready; if (driver instanceof Promise) driver = await driver; this.durable = driver.durable; return driver; }
   async get(key, fallback = null) {
     const id = this._id(key), driver = await this._driver(), record = await driver.get(id); if (!record) return fallback;
-    if (driver.native) return record.value;
+    if (driver.native || driver.sessionOnly) return record.value;
     try {
       const plain = await cryptoAPI().subtle.decrypt({name: 'AES-GCM', iv: record.iv, additionalData: encoder.encode(id)}, await driver.key(), record.ciphertext);
       return JSON.parse(decoder.decode(plain));
@@ -115,7 +116,7 @@ export class Vault {
     try { json = JSON.stringify(value); } catch (error) { throw new VaultError('لا يمكن حفظ هذه البيانات.', 'INVALID_VALUE', error); }
     if (json === undefined) throw new VaultError('Cannot store undefined', 'INVALID_VALUE');
     const plain = encoder.encode(json); if (plain.byteLength > MAX_VALUE_BYTES) throw new VaultError('البيانات تتجاوز حد الحفظ المحلي.', 'VALUE_TOO_LARGE');
-    if (driver.native) { await driver.set({id, value: JSON.parse(json)}); return value; }
+    if (driver.native || driver.sessionOnly) { await driver.set({id, value: JSON.parse(json)}); return value; }
     const iv = cryptoAPI().getRandomValues(new Uint8Array(12));
     const ciphertext = await cryptoAPI().subtle.encrypt({name: 'AES-GCM', iv, additionalData: encoder.encode(id)}, await driver.key(), plain);
     await driver.set({id, iv, ciphertext, savedAt: Date.now()}); return value;
