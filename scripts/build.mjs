@@ -54,6 +54,7 @@ const routes=[
  {src:'^/api/releases$',dest:'/releases'},
  {src:'^/api/download$',dest:'/download'},
  {src:'^/updates\\.json$',headers:noCache,dest:'/releases?format=android'},
+ {src:'^/ios-updates\\.json$',headers:noCache,continue:true},
  {src:'^/version\\.json$',headers:{...noCache,'Access-Control-Allow-Origin':'*'},continue:true},
  {src:'^/watch-demo(?:[0-9]+)?\\.(?:mp4|m3u8|ts|m4s)$',headers:{'Access-Control-Allow-Origin':'*'},continue:true},
  {src:'^/downloads/android\\.apk$',dest:'/download?file=android'},
