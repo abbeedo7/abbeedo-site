@@ -134,7 +134,7 @@ test('a direct handoff shares only playback metadata with the branded guest play
  assert.equal(reply.status,200);
  const {url}=await reply.json(),handoff=new URL(url);
  assert.equal(handoff.origin,directSite);
- assert.equal(handoff.pathname,'/watch-direct.html');
+ assert.equal(handoff.pathname,'/w/');
  assert.equal(handoff.search,'');
  const token=new URLSearchParams(handoff.hash.slice(1)).get('token');
  const headers={Origin:directSite,Authorization:'Bearer '+token,'Sec-Fetch-Site':'cross-site'};
@@ -144,7 +144,7 @@ test('a direct handoff shares only playback metadata with the branded guest play
  const preflight=await session.request(path,{method:'OPTIONS',headers:{Origin:directSite,'Access-Control-Request-Method':'GET'}});
  assert.equal(preflight.status,204);
  assert.equal(preflight.headers.get('access-control-allow-origin'),directSite);
- assert.equal(preflight.headers.get('access-control-allow-headers'),'Authorization');
+ assert.equal(preflight.headers.get('access-control-allow-headers'),'Authorization, Content-Type');
  const first=await session.request(path,{headers});
  assert.equal(first.status,200);
  assert.equal(first.headers.get('access-control-allow-origin'),directSite);
@@ -172,8 +172,47 @@ test('a demo or different provider does not create a direct handoff',async()=>{
  const {guest}=fixture({WATCH_ALLOWED_HOSTS:'another.example'});
  for(const url of [origin+'/watch-demo.ts','https://another.example/live/u/p/7.ts']){
   const session=await guest(url);
+  assert.equal(session.state.directAvailable,false);
   const reply=await session.guestMedia(session.room+'/direct',{Origin:origin},{method:'POST',data:{}});
   assert.equal(reply.status,400);
   assert.equal((await reply.json()).code,'DIRECT_SOURCE');
  }
+});
+
+test('the short HTTP invitation binds one guest without granting media relay access',async()=>{
+ const {request}=fixture({WATCH_FETCH:async()=>assert.fail('direct invitations must not fetch media')});
+ const directSite='http://iphone.abbeedo.com';
+ const created=await request(root,{method:'POST',data:{url:provider+'.ts',title:'Fixture video',kind:'live',positionMs:0,durationMs:0,playing:true,speed:1,liveOffsetMs:-1}});
+ assert.equal(created.status,201);
+ const {id,inviteToken,hostToken,directInviteUrl}=await created.json();
+ const link=new URL(directInviteUrl),parameters=new URLSearchParams(link.hash.slice(1)),invite=parameters.get('invite');
+ const room=root+'/'+id,path=room+'/direct';
+ assert.equal(link.origin+link.pathname,directSite+'/w/');
+ assert.equal(link.search,'');
+ assert.equal(parameters.get('id'),id);
+ for(const word of ['fixture-user','fixture-pass',hostToken,inviteToken])assert.ok(!directInviteUrl.includes(word));
+ const claim=(nonce,headers={Origin:directSite})=>request(path,{method:'POST',headers,data:{invite,nonce}});
+ const preflight=await request(path,{method:'OPTIONS',headers:{Origin:directSite,'Access-Control-Request-Method':'POST'}});
+ assert.equal(preflight.status,204);
+ assert.equal(preflight.headers.get('access-control-allow-methods'),'GET, POST');
+ assert.equal((await claim('c'.repeat(64),{Origin:'http://other.example'})).status,403);
+ assert.equal((await claim('invalid')).status,400);
+ const nonces=['c'.repeat(64),'d'.repeat(64)];
+ const results=await Promise.all(nonces.map(nonce=>claim(nonce)));
+ assert.deepEqual(results.map(reply=>reply.status).sort(),[200,409]);
+ assert.ok(results.every(reply=>reply.headers.get('access-control-allow-origin')===directSite));
+ const winner=results.findIndex(reply=>reply.status===200);
+ assert.equal(results[winner].headers.has('set-cookie'),false);
+ assert.equal((await claim(nonces[winner])).status,200);
+ const {token}=await results[winner].json();
+ const auth={Origin:directSite,Authorization:'Bearer '+token};
+ const denied=await request(room+'/claim',{method:'POST',headers:{Origin:origin},data:{token:inviteToken,nonce:'a'.repeat(64)}});
+ assert.equal(denied.status,409);
+ assert.equal((await request(path,{headers:{...auth,Authorization:'Bearer '+invite}})).status,403);
+ assert.equal((await request(room+'/media?r=1&e='+token)).status,403);
+ const reply=await request(path,{headers:auth});
+ assert.equal(reply.status,200);
+ assert.deepEqual((await reply.json()).item,{kind:'live',id:'7',extension:'ts'});
+ assert.equal((await request(room,{method:'DELETE',headers:{Authorization:'Bearer '+hostToken}})).status,200);
+ assert.equal((await claim(nonces[winner])).status,410);
 });

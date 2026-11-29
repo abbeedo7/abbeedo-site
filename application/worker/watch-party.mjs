@@ -13,7 +13,9 @@ const watchPurpose = watchEncoder.encode('abunasser-watch:v1');
 // media-only capability belongs to a separate cryptographic protocol.
 const watchExternalPurpose = watchEncoder.encode('abunasser-watch:external:v1');
 const watchDirectPurpose = watchEncoder.encode('abunasser-watch:direct:v1');
+const watchDirectInvitePurpose = watchEncoder.encode('abunasser-watch:direct-invite:v1');
 const watchDirectSite = 'http://iphone.abbeedo.com';
+const watchDirectPage = watchDirectSite + '/w/';
 const watchDirectProvider = 'http://maglobalxx.xyz:2052';
 const watchDirectCors = {'Access-Control-Allow-Origin':watchDirectSite,'Vary':'Origin'};
 const watchDirectKinds = {live:'live',movie:'movie',episode:'series'};
@@ -177,7 +179,7 @@ async function watchLoad(env,id) {
   if(room.expiresAt<=Date.now()||!state||state.updatedAt+WATCH_HEARTBEAT<=Date.now()){await watchRemove(env,id);watchFail(410,'ENDED');}
   return {room,state};
 }
-function watchPublic(room,state) { return {id:room.id,title:room.title,kind:room.kind,mediaType:room.mediaType||null,videoCodec:room.videoCodec||null,audioCodec:room.audioCodec||null,mediaRevision:room.mediaRevision,expiresAt:room.expiresAt,mediaUrl:'/api/watch/rooms/'+room.id+'/media?r='+room.mediaRevision,state,serverNow:Date.now()}; }
+function watchPublic(room,state) { return {id:room.id,title:room.title,kind:room.kind,mediaType:room.mediaType||null,videoCodec:room.videoCodec||null,audioCodec:room.audioCodec||null,mediaRevision:room.mediaRevision,expiresAt:room.expiresAt,directAvailable:room.directAvailable===true,mediaUrl:'/api/watch/rooms/'+room.id+'/media?r='+room.mediaRevision,state,serverNow:Date.now()}; }
 async function watchHost(request,room) { const token=(request.headers.get('authorization')||'').replace(/^Bearer /,'');if(!watchToken(token)||!watchEqual(await watchHash(token),room.hostHash))watchFail(403,'HOST'); }
 function watchCookie(request) { const value=(request.headers.get('cookie')||'').match(/(?:^|;\s*)__Host-abunasser_watch=([a-f0-9]{64})(?:;|$)/);return value?.[1]; }
 async function watchGuest(request,env,id) {const cookie=watchCookie(request),guest=await watchRead(env,watchGuestKey(id));if(!cookie||!guest||!watchEqual(await watchHash(cookie),guest.hash))watchFail(403,'GUEST');return guest;}
@@ -381,24 +383,49 @@ function watchStoredSource(value,room) {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['url','id','revision'].includes(key))||value.id!==room.id||!Number.isSafeInteger(value.revision)||value.revision!==room.mediaRevision)watchFail(403,'TOKEN');
   return value.url;
 }
-async function watchDirectItem(room,env) {
-  const source=new URL(watchStoredSource(await watchUnseal(room.source,env),room));
+function watchDirectSource(value,kind) {
+  const source=new URL(value);
   const match=/^\/(live|movie|series)\/[^/]{1,512}\/[^/]{1,512}\/([0-9]{1,15})\.(m3u8|ts|mp4|m4v|mov|mkv|webm|avi|flv|mpg|mpeg)$/i.exec(source.pathname);
   if(source.origin!==watchDirectProvider||source.username||source.password||source.search||source.hash||
-     !match||match[1]!==watchDirectKinds[room.kind]||room.kind==='live'&&!/^(ts|m3u8)$/i.test(match[3]))return null;
-  return {kind:room.kind,id:match[2],extension:match[3].toLowerCase()};
+     !match||match[1]!==watchDirectKinds[kind]||kind==='live'&&!/^(ts|m3u8)$/i.test(match[3]))return null;
+  return {kind,id:match[2],extension:match[3].toLowerCase()};
+}
+async function watchDirectItem(room,env) {
+  return watchDirectSource(watchStoredSource(await watchUnseal(room.source,env),room),room.kind);
+}
+async function watchBindGuest(env,room,hash,nonceHash,hasCookie) {
+  const key=watchGuestKey(room.id);
+  const matches=guest=>guest&&watchEqual(guest.hash,hash)&&(hasCookie||!nonceHash||watchEqual(guest.nonceHash,nonceHash));
+  const existing=await watchRead(env,key);
+  if(existing){if(!matches(existing))watchFail(409,'CLAIMED');return;}
+  // The conditional write keeps one guest across both invitation paths.
+  const created=await watchPut(env,key,{hash,...(!hasCookie&&nonceHash?{nonceHash}:{}),expiresAt:room.expiresAt},{onlyIf:{etagDoesNotMatch:'*'}});
+  if(!created&&!matches(await watchRead(env,key)))watchFail(409,'CLAIMED');
+}
+async function watchDirectTicket(env,room,hash) {
+  return watchSeal({id:room.id,guestHash:hash,expiresAt:room.expiresAt},env,watchDirectPurpose);
 }
 async function watchDirect(request,env,url,room,state) {
+  const origin=request.headers.get('origin');
+  if(request.method==='POST'&&origin===watchDirectSite) {
+    const input=await watchBody(request,768);watchFields(input,['invite','nonce']);
+    if(typeof input.invite!=='string'||!/^[A-Za-z0-9_-]{40,512}$/.test(input.invite)||!watchToken(input.nonce))watchFail(400,'INPUT');
+    const invitation=await watchUnseal(input.invite,env,watchDirectInvitePurpose);
+    if(invitation?.id!==room.id||invitation.expiresAt!==room.expiresAt)watchFail(403,'GUEST');
+    const hash=await watchHash(await watchClaimCookie(env,room.id,input.nonce));
+    await watchBindGuest(env,room,hash,await watchHash(input.nonce),false);
+    return watchJson({token:await watchDirectTicket(env,room,hash)},200,watchDirectCors);
+  }
   if(request.method==='POST') {
-    if(request.headers.get('origin')!==url.origin)watchFail(403,'GUEST');
+    if(origin!==url.origin)watchFail(403,'GUEST');
     const guest=await watchGuest(request,env,room.id);
     const input=await watchBody(request,128);watchFields(input,[]);
     if(!await watchDirectItem(room,env))watchFail(400,'DIRECT_SOURCE');
-    const token=await watchSeal({id:room.id,guestHash:guest.hash,expiresAt:room.expiresAt},env,watchDirectPurpose);
-    return watchJson({url:watchDirectSite+'/watch-direct.html#id='+room.id+'&token='+token});
+    const token=await watchDirectTicket(env,room,guest.hash);
+    return watchJson({url:watchDirectPage+'#id='+room.id+'&token='+token});
   }
   if(request.method!=='GET')watchFail(405,'METHOD');
-  if(request.headers.get('origin')!==watchDirectSite)watchFail(403,'GUEST');
+  if(origin!==watchDirectSite)watchFail(403,'GUEST');
   const bearer=/^Bearer ([A-Za-z0-9_-]{40,1024})$/.exec(request.headers.get('authorization')||'');
   if(!bearer)watchFail(403,'GUEST');
   const ticket=await watchUnseal(bearer[1],env,watchDirectPurpose);
@@ -501,12 +528,12 @@ export async function watchParty(request,env) {
   if(!match)return watchJson({error:'المسار غير موجود.'},404);
   if(!env.BUCKET)return watchJson({error:'خدمة المشاهدة غير متاحة الآن.',code:'CONFIG'},503);
   const origin=request.headers.get('origin'),direct=match?.[2]==='direct';
-  const directReader=direct&&origin===watchDirectSite&&request.method==='GET';
-  const cors=directReader?watchDirectCors:{};
+  const directRequest=direct&&origin===watchDirectSite&&['GET','POST'].includes(request.method);
+  const cors=directRequest?watchDirectCors:{};
   if(direct&&origin===watchDirectSite&&request.method==='OPTIONS'&&
-     request.headers.get('access-control-request-method')==='GET'&&!url.search&&watchId(match[1]))
-    return new Response(null,{status:204,headers:{...watchHeaders,...watchDirectCors,'Access-Control-Allow-Methods':'GET','Access-Control-Allow-Headers':'Authorization'}});
-  if(!directReader&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
+     ['GET','POST'].includes(request.headers.get('access-control-request-method'))&&!url.search&&watchId(match[1]))
+    return new Response(null,{status:204,headers:{...watchHeaders,...watchDirectCors,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type'}});
+  if(!directRequest&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
     return watchJson({error:'الطلب غير مسموح.'},403);
   try {
     if(diagnostic)return await watchDiagnostics(env,url.origin);
@@ -517,9 +544,15 @@ export async function watchParty(request,env) {
       const media=watchMedia({url:input.url,title:input.title,kind:input.kind,videoCodec:input.videoCodec,audioCodec:input.audioCodec},env,url.origin),state=watchPlayback(input);
       await watchCryptoKey(env);await watchCreationLimit(request,env);
       const roomId=crypto.randomUUID(),hostToken=watchRandom(),inviteToken=watchRandom(),expiresAt=Date.now()+WATCH_TTL;
-      const room={id:roomId,title:media.title,kind:media.kind,mediaType:media.mediaType,videoCodec:media.videoCodec,audioCodec:media.audioCodec,mediaRevision:1,createdAt:Date.now(),expiresAt,hostHash:await watchHash(hostToken),inviteHash:await watchHash(inviteToken),sourceHash:await watchHash(media.url),source:await watchSeal({url:media.url,id:roomId,revision:1},env)};
+      const directAvailable=!!watchDirectSource(media.url,media.kind);
+      const room={id:roomId,directAvailable,title:media.title,kind:media.kind,mediaType:media.mediaType,videoCodec:media.videoCodec,audioCodec:media.audioCodec,mediaRevision:1,createdAt:Date.now(),expiresAt,hostHash:await watchHash(hostToken),inviteHash:await watchHash(inviteToken),sourceHash:await watchHash(media.url),source:await watchSeal({url:media.url,id:roomId,revision:1},env)};
       await watchPut(env,watchStateKey(roomId),state);await watchPut(env,watchRoomKey(roomId),room);
-      return watchJson({id:roomId,hostToken,inviteToken,expiresAt,watchUrl:url.origin+'/watch.html#id='+roomId+'&token='+inviteToken},201);
+      const result={id:roomId,hostToken,inviteToken,expiresAt,watchUrl:url.origin+'/watch.html#id='+roomId+'&token='+inviteToken};
+      if(directAvailable) {
+        const invite=await watchSeal({id:roomId,expiresAt},env,watchDirectInvitePurpose);
+        result.directInviteUrl=watchDirectPage+'#id='+roomId+'&invite='+invite;
+      }
+      return watchJson(result,201);
     }
     if(!watchId(id))watchFail(404,'ENDED');
     if(operation==='asset') {if(!url.searchParams.has('t')||url.searchParams.size!==(url.searchParams.has('e')?2:1)||[...url.searchParams.keys()].some(key=>!['t','e'].includes(key)))watchFail(400,'INPUT');}
@@ -536,18 +569,8 @@ export async function watchParty(request,env) {
       if(!watchToken(input.token)||!watchEqual(await watchHash(input.token),room.inviteHash))watchFail(403,'GUEST');
       const existingCookie=watchCookie(request),nonceHash=input.nonce?await watchHash(input.nonce):null;
       const cookie=existingCookie||(input.nonce?await watchClaimCookie(env,id,input.nonce):watchRandom()),hash=await watchHash(cookie);
-      // A browser can safely repeat a claim after losing the Set-Cookie response.
-      // The invite alone cannot reproduce a cookie; the browser's private nonce
-      // and the server key are also required, and neither is stored in plaintext.
-      const matches=guest=>guest&&watchEqual(guest.hash,hash)&&(existingCookie||!nonceHash||watchEqual(guest.nonceHash,nonceHash));
-      const existing=await watchRead(env,watchGuestKey(id));
-      if(existing&&!matches(existing))watchFail(409,'CLAIMED');
-      if(!existing) {
-        // R2 conditionally creates this separate object, so simultaneous claims
-        // cannot overwrite one another or an owner playback-state update.
-        const created=await watchPut(env,watchGuestKey(id),{hash,...(!existingCookie&&nonceHash?{nonceHash}:{}),expiresAt:room.expiresAt},{onlyIf:{etagDoesNotMatch:'*'}});
-        if(!created){const winner=await watchRead(env,watchGuestKey(id));if(!matches(winner))watchFail(409,'CLAIMED');}
-      }
+      // Retrying with the same browser nonce recovers a lost Set-Cookie response.
+      await watchBindGuest(env,room,hash,nonceHash,!!existingCookie);
       return watchJson(watchPublic(room,state),200,{'Set-Cookie':WATCH_COOKIE+'='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+Math.max(1,Math.floor((room.expiresAt-Date.now())/1000))});
     }
     if(operation==='external') {
@@ -576,7 +599,7 @@ export async function watchParty(request,env) {
       if(input.media) {
         const media=watchMedia(input.media,env,url.origin),hash=await watchHash(media.url);
         if(hash!==room.sourceHash){room.sourceHash=hash;room.mediaRevision++;room.source=await watchSeal({url:media.url,id,revision:room.mediaRevision},env);}
-        room.title=media.title;room.kind=media.kind;room.mediaType=media.mediaType;room.videoCodec=media.videoCodec;room.audioCodec=media.audioCodec;await watchPut(env,watchRoomKey(id),room);
+        room.title=media.title;room.kind=media.kind;room.mediaType=media.mediaType;room.videoCodec=media.videoCodec;room.audioCodec=media.audioCodec;room.directAvailable=!!watchDirectSource(media.url,media.kind);await watchPut(env,watchRoomKey(id),room);
       }
       await watchPut(env,watchStateKey(id),next);return watchJson(watchPublic(room,next));
     }

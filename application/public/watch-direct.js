@@ -10,7 +10,12 @@ const retry = $('retry');
 const api = new ApiClient();
 const fragment = new URLSearchParams(location.hash.slice(1));
 const id = fragment.get('id');
-const ticket = fragment.get('token');
+let ticket = fragment.get('token');
+let invite = fragment.get('invite');
+const endpoint = 'https://www.abbeedo.com/api/watch/rooms/' + id + '/direct';
+const validTicket = value => /^[A-Za-z0-9_-]{40,1024}$/.test(value || '');
+const validInvite = value => /^[A-Za-z0-9_-]{40,512}$/.test(value || '');
+let nonce;
 if (location.hash) history.replaceState(null, '', location.pathname);
 
 let snapshot, account, sourceKey, sourceRequest, polling, stopped = false, sourceFailed = false, misses = 0;
@@ -100,7 +105,10 @@ async function playSelection() {
   try {
     const source = await api.resolve(account, item, {signal: request.signal});
     if (request.signal.aborted || sourceKey !== key) return;
-    await player.play(item, {...source, alternatives: []}, {
+    const alternatives = kind === 'live' && account.formats.length
+      ? source.alternatives.filter(value => account.formats.some(format => new URL(value.url).pathname.endsWith('.' + format)))
+      : source.alternatives;
+    await player.play(item, {...source, alternatives}, {
       position: kind === 'live' ? 0 : position(),
       rate: snapshot.state.speed,
     });
@@ -118,10 +126,28 @@ async function poll() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9000);
   try {
-    const response = await fetch('https://www.abbeedo.com/api/watch/rooms/' + id + '/direct', {
-      credentials: 'omit', redirect: 'error', cache: 'no-store',
-      headers: {Authorization: 'Bearer ' + ticket}, signal: controller.signal,
-    });
+    const options = {credentials: 'omit', redirect: 'error', cache: 'no-store', signal: controller.signal};
+    if (!ticket) {
+      const claim = await fetch(endpoint, {
+        ...options, method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({invite, nonce}),
+      });
+      if (stopped) return;
+      if (claim.status === 409) {
+        finish('رابط الدعوة مستخدم في متصفح آخر. اطلب دعوة جديدة من صاحب الجلسة.');
+        return;
+      }
+      if ([400, 401, 403, 404, 410].includes(claim.status)) {
+        finish('تعذّر فتح الدعوة. اطلب دعوة جديدة من صاحب الجلسة.');
+        return;
+      }
+      if (!claim.ok) throw new Error('claim_unavailable');
+      const result = await claim.json();
+      if (!validTicket(result.token)) throw new Error('invalid_ticket');
+      ticket = result.token;
+      invite = nonce = undefined;
+    }
+    const response = await fetch(endpoint, {...options, headers: {Authorization: 'Bearer ' + ticket}});
     if (stopped) return;
     if ([401, 403, 404, 410].includes(response.status)) {
       finish('انتهت جلسة المشاهدة. اطلب دعوة جديدة من صاحبها.');
@@ -134,6 +160,7 @@ async function poll() {
     if (!state || !Number.isInteger(mediaRevision) || !Number.isFinite(serverNow) ||
         !Number.isFinite(state.updatedAt) || !Number.isFinite(state.positionMs) ||
         !Number.isFinite(state.speed) || typeof state.playing !== 'boolean') throw new Error('invalid_session');
+    const reconnecting = misses >= 2;
     misses = 0;
     snapshot = {...data, receivedAt: performance.now(), age: Math.max(0, serverNow - state.updatedAt)};
     $('title').textContent = typeof data.title === 'string' ? data.title : 'المشاهدة المشتركة';
@@ -147,11 +174,13 @@ async function poll() {
       if (login.dataset.busy !== '1') start.disabled = false;
     } else if (sourceKey !== mediaRevision + ':' + item.kind + ':' + item.id) {
       void playSelection();
-    } else syncPlayer();
+    } else {
+      if (reconnecting && !sourceFailed) status('');
+      syncPlayer();
+    }
   } catch (_) {
     if (!stopped && ++misses >= 2) {
-      if (!video.paused) player.pause();
-      status('تعذّر الاتصال بالجلسة. جارٍ إعادة الاتصال…', true);
+      status('تعذّر مزامنة الجلسة مؤقتًا. جارٍ إعادة الاتصال…', true);
     }
   } finally {
     clearTimeout(timeout);
@@ -211,5 +240,7 @@ window.addEventListener('pagehide', () => finish('غادرت جلسة المشا
 
 if (location.protocol === 'http:' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id || '') &&
-    /^[A-Za-z0-9_-]{40,1024}$/.test(ticket || '')) void poll();
-else finish('افتح دعوة المشاهدة ثم اختر «شاهد باشتراكك».');
+    fragment.size === 2 && ((validTicket(ticket) && !invite) || (validInvite(invite) && !ticket))) {
+  if (invite) nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+  void poll();
+} else finish('افتح رابط المشاهدة الذي أرسله صاحب الجلسة.');

@@ -118,6 +118,13 @@ function watchMedia(item,resolved,origin){
  if(VIDEO_CODECS.has(resolved?.videoCodec))media.videoCodec=resolved.videoCodec;if(AUDIO_CODECS.has(resolved?.audioCodec))media.audioCodec=resolved.audioCodec;return media;
 }
 function watchState(snapshot={},kind){return {positionMs:Math.round(bounded(snapshot.positionMs??(Number(snapshot.currentTime)||0)*1000,0,604800000)),durationMs:Math.round(bounded(snapshot.durationMs??(Number(snapshot.duration)||0)*1000,0,604800000)),playing:!!(snapshot.playing??snapshot.isPlaying),speed:kind==='live'?1:bounded(snapshot.speed??snapshot.rate,0.25,6,1),liveOffsetMs:Math.round(bounded(snapshot.liveOffsetMs,-1,86400000,-1))};}
+function watchJoinURL(data){
+ if (typeof data.directInviteUrl === 'string') {
+  const prefix = 'http://iphone.abbeedo.com/w/#id=' + data.id + '&invite=';
+  if (data.directInviteUrl.startsWith(prefix) && /^[A-Za-z0-9_-]{40,512}$/.test(data.directInviteUrl.slice(prefix.length))) return data.directInviteUrl;
+ }
+ return data.watchUrl;
+}
 export class WatchHost extends Transport{
  #session=null;#media=null;#creating=false;#updating=null;#pending=null;#sample=null;#onError=null;#failures=0;
  get active(){return !!this.#session&&this.#session.expiresAt>this.now();}
@@ -126,7 +133,7 @@ export class WatchHost extends Transport{
  async create(item,resolved,{snapshot={}}={}){
   if(this.#creating)throw new ConnectError('BUSY');this.#creating=true;
   try{await this.close();const media=watchMedia(item,resolved,this.origin),epoch=++this.epoch;const data=await this.request(WATCH_ROOT,'POST',null,{...media,...watchState(snapshot,media.kind)});const valid=ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken)&&ROOM_TOKEN.test(data.inviteToken)&&data.hostToken!==data.inviteToken&&Number.isFinite(data.expiresAt)&&data.expiresAt>this.now();
-   if(!valid||data.watchUrl!==this.origin+'/watch.html#id='+data.id+'&token='+data.inviteToken){if(ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken))await this.request(WATCH_ROOT+'/'+data.id,'DELETE',data.hostToken,undefined,{independent:true}).catch(()=>{});throw new ConnectError('PROTOCOL');}const session={id:data.id,hostToken:data.hostToken,joinURL:data.watchUrl,expiresAt:Math.min(data.expiresAt,this.now()+14400000)};
+   if(!valid||data.watchUrl!==this.origin+'/watch.html#id='+data.id+'&token='+data.inviteToken){if(ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken))await this.request(WATCH_ROOT+'/'+data.id,'DELETE',data.hostToken,undefined,{independent:true}).catch(()=>{});throw new ConnectError('PROTOCOL');}const session={id:data.id,hostToken:data.hostToken,joinURL:watchJoinURL(data),expiresAt:Math.min(data.expiresAt,this.now()+14400000)};
    if(epoch!==this.epoch){await this.request(WATCH_ROOT+'/'+session.id,'DELETE',session.hostToken,undefined,{independent:true}).catch(()=>{});throw new ConnectError('CLOSED');}
    this.#session=session;this.#media=media;this.#failures=0;return {id:session.id,joinURL:session.joinURL,watchUrl:session.joinURL,expiresAt:session.expiresAt};
   }finally{this.#creating=false;}

@@ -35,6 +35,7 @@
   if (!roomId && !invitedId && !invitationToken && validId(savedId)) roomId = savedId;
 
   let snapshot = null;
+  let directAttempted = false;
   let hls = null;
   let transport = null;
   let playbackEngine = '';
@@ -183,6 +184,7 @@
       kind: data.kind,
       revision: String(data.mediaRevision),
       mediaUrl: data.mediaUrl,
+      directAvailable: data.directAvailable === true,
       mediaType: typeof data.mediaType === 'string' ? data.mediaType.toLowerCase() : '',
       videoCodec: /^(?:video\/(?:avc|hevc|av01|x-vnd\.on2\.(?:vp8|vp9)|mp4v-es|mpeg2))$/.test(data.videoCodec || '') ? data.videoCodec : '',
       audioCodec: /^(?:audio\/(?:mp4a-latm|ac3|eac3(?:-joc)?|opus|vorbis|flac|mpeg|raw))$/.test(data.audioCodec || '') ? data.audioCodec : '',
@@ -563,6 +565,15 @@
     kindBadge.textContent = next.kind === 'live' ? '● مباشر' : next.kind === 'episode' ? 'حلقة' : 'فيلم';
     $('speed-label').textContent = `${Number(next.speed.toFixed(2))}×`;
     $('speed-label').hidden = next.kind === 'live';
+    if (next.directAvailable) {
+      if (!directAttempted) {
+        directAttempted = true;
+        showOverlay('جارٍ فتح المشاهدة', 'لحظات وتفتح صفحة المشاهدة المشتركة.');
+        void openDirect();
+      }
+      return;
+    }
+    directAttempted = false;
     if (!sourceBroken) showNotice('');
     if (currentRevision !== next.revision || originalSourceUrl !== next.mediaUrl) loadSource(next);
     else synchronize();
@@ -673,7 +684,7 @@
     video.muted = !video.muted;
   });
 
-  directButton.addEventListener('click', async () => {
+  async function openDirect() {
     if (closed || !roomId || !snapshot || directButton.disabled) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
@@ -692,17 +703,21 @@
       if (!reply.ok) throw new Error('direct_unavailable');
       const {url} = await reply.json();
       const target = new URL(url);
-      if (target.origin !== 'http://iphone.abbeedo.com' || target.pathname !== '/watch-direct.html' ||
-          target.search || target.username || target.password || !target.hash) throw new Error('invalid_direct_url');
-      if (!closed) window.location.assign(target.href);
+      const parameters = new URLSearchParams(target.hash.slice(1));
+      if (target.origin !== 'http://iphone.abbeedo.com' || !['/w/', '/watch-direct.html'].includes(target.pathname) ||
+          target.search || target.username || target.password || parameters.size !== 2 || parameters.get('id') !== roomId ||
+          !/^[A-Za-z0-9_-]{40,1024}$/.test(parameters.get('token') || '')) throw new Error('invalid_direct_url');
+      if (!closed) window.location.replace(target.href);
     } catch (_) {
-      if (!closed) showNotice('تعذّر تجهيز التشغيل المباشر. أعد المحاولة من نفس الدعوة.', 'error');
+      if (!closed) showNotice('تعذّر تجهيز التشغيل المباشر. اضغط «شاهد باشتراكك» لإعادة المحاولة.', 'error');
     } finally {
       clearTimeout(timeout);
       directButton.disabled = false;
       directButton.textContent = 'شاهد باشتراكك';
     }
-  });
+  }
+
+  directButton.addEventListener('click', openDirect);
 
   externalButton.addEventListener('click', async () => {
     if (closed || !snapshot || !roomId || externalRequest) return;

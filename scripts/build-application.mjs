@@ -59,13 +59,13 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
   await fs.writeFile(destination,JSON.stringify(manifest,null,2)+'\n');
  }
  const shell=copied.filter(file=>!file.includes('watch-demo')&&!['/sw.js','/version.json','/pair.html','/pair.js','/pair.css','/watch.html','/watch.js','/watch.css','/watch-media.js'].includes(file));
- const fingerprint=createHash('sha256');for(const file of shell){fingerprint.update(file);fingerprint.update(await fs.readFile(path.join(staticDir,file.slice(1))));}
+ const fingerprint=createHash('sha256');for(const file of copied.filter(file=>!file.includes('watch-demo'))){fingerprint.update(file);fingerprint.update(await fs.readFile(path.join(staticDir,file.slice(1))));}
  const revision=fingerprint.digest('hex').slice(0,16);
  for(const file of copied){
   const target=path.join(staticDir,file.slice(1));
   if(file.startsWith('/app/')&&/\.(?:m?js)$/.test(file))await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
   else if(file==='/watch-direct.js')await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
-  else if(file==='/watch-direct.html')await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
+  else if(file==='/watch-direct.html'||file==='/watch.html')await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
   else if(file===appPath){
    let html=await fs.readFile(target,'utf8');
    if(directHTTP){
@@ -75,7 +75,12 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
    await fs.writeFile(target,versionHTMLAssets(html,revision));
   }
  }
- if(directHTTP)return {staticDir,appPath,version:metadata.version,revision};
+ if(directHTTP){
+  const watchDir=path.join(staticDir,'w');
+  await fs.mkdir(watchDir,{recursive:true});
+  await fs.copyFile(path.join(staticDir,'watch-direct.html'),path.join(watchDir,'index.html'));
+  return {staticDir,appPath,version:metadata.version,revision};
+ }
  await fs.mkdir(functionDir,{recursive:true});
  const cache='abunasser-apple-web-1-'+revision,offlineWorker=await fs.readFile(path.join(source,'scripts/offline-service-worker.js'),'utf8');
  await fs.writeFile(path.join(staticDir,'sw.js'),applicationServiceWorker({cache,shell,offlineWorker}));
