@@ -1,6 +1,6 @@
 import {configureTVPresentation} from './tv-presentation.js';
 import {startVisualEffects} from './glitch.js?site=2.1';
-import {iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
+import {iPhoneBrowserInstallURL, isAppContext, installationPlatform, redirectIPhoneEdition} from './install-gate.js?site=2.1';
 import {SHARED_ACCENT_KEY,getSharedAccent,appearanceHandoffURL} from './shared-accent.js';
 import {RELEASE_INDEX} from './distribution.js?site=2.0';
 import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseInitialLanguage,openPublicPreferences,text} from './preferences.js';
@@ -10,10 +10,10 @@ const platform = installationPlatform();
 const iOS = platform.startsWith('ios-');
 const directEdition = document.documentElement.dataset.transport === 'direct-http';
 const directHTTP = directEdition && location.protocol === 'http:';
-const deviceAppURL = directEdition && !iOS ? websiteHome+'app' : null;
-const redirectTarget = deviceAppURL || (directEdition ? null : iPhoneBrowserInstallURL());
-const installTarget = redirectTarget || (directEdition && !directHTTP ? 'http://'+location.host+'/' : null);
-if (redirectTarget) location.replace(redirectTarget);
+const needsDeviceRedirect = redirectIPhoneEdition(globalThis, platform);
+const iPhoneDestination = directEdition ? null : iPhoneBrowserInstallURL();
+const installTarget = iPhoneDestination || (directEdition && iOS && !directHTTP ? 'http://'+location.host+'/' : null);
+if (iPhoneDestination) location.replace(iPhoneDestination);
 if (directEdition) {
   for(const id of ['gate-website-home','app-website-home']) document.getElementById(id).href=websiteHome;
 }
@@ -33,12 +33,6 @@ let pendingInstall=null,starting=false,loadFailed=false,statusWords=null,downloa
 const setStatus=(ar,en)=>{statusWords=[ar,en];status.hidden=false;status.textContent=text(ar,en);};
 function renderGate(){
   const set=(id,ar,en)=>document.getElementById(id).textContent=text(ar,en);
-  if(deviceAppURL){
-    set('install-heading','تطبيق أبوناصر TV','abbeedo TV');
-    set('install-intro','افتح صفحة التطبيق المناسبة لجهازك.','Open the app page for your device.');
-    if(gateAction)gateAction.textContent=text('الدخول للتطبيق','Open app');
-    return;
-  }
   if(installTarget){
     set('install-heading','تثبيت أبوناصر TV على الآيفون','Install abbeedo TV on iPhone');
     set('install-intro','افتح صفحة تثبيت الآيفون في Safari، ثم اختر «مشاركة» و«إضافة إلى الشاشة الرئيسية».','Open the iPhone installation page in Safari, then choose Share and Add to Home Screen.');
@@ -75,7 +69,7 @@ if(!directEdition&&!readPreferences().chosenLanguage&&isAppContext()){
   try{const {Vault}=await import('./core.js?release=1.2.4');const vault=new Vault({namespace:'interface-v1'});const saved=await vault.get('ui',null);migrateVaultPreferences(saved?.settings);}catch{}
   applyClientPreferences();
 }
-if(!installTarget&&!iPhoneInstallGate&&!readPreferences().chosenLanguage)await chooseInitialLanguage();
+if(!needsDeviceRedirect&&!installTarget&&!iPhoneInstallGate&&!readPreferences().chosenLanguage)await chooseInitialLanguage();
 renderGate();
 function openIfInstalled(){
   if(installTarget||!isAppContext())return false;
@@ -118,7 +112,9 @@ document.getElementById('copy-install-link').addEventListener('click',async()=>{
 async function refreshWindowsDownloads(){const notice=document.getElementById('download-status'),retry=document.getElementById('retry-download-check');retry.hidden=true;downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];notice.textContent=text(...downloadWords);try{const response=await fetch(RELEASE_INDEX,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Unavailable');const release=await response.json();let available=false;for(const [key,id]of [['setup','windows-download'],['portable','windows-portable']]){const ready=release.windows?.[key]?.available===true;document.getElementById(id).setAttribute('aria-disabled',String(!ready));if(key==='setup')available=ready;}downloadWords=available?['نسخة ويندوز جاهزة للتحميل.','Windows download is ready.']:['التحميل غير متاح مؤقتًا. أعد المحاولة بعد قليل.','Downloads are temporarily unavailable. Please try again shortly.'];retry.hidden=available;}catch{downloadWords=['تعذر التحقق من رابط التحميل. تحقق من الاتصال ثم أعد المحاولة.','Could not check downloads. Check your connection and retry.'];retry.hidden=false;}notice.textContent=text(...downloadWords);}
 for(const id of ['windows-download','windows-portable'])document.getElementById(id).addEventListener('click',event=>{if(event.currentTarget.getAttribute('aria-disabled')==='true')event.preventDefault();});
 document.getElementById('retry-download-check').addEventListener('click',refreshWindowsDownloads);
-if(!openIfInstalled()){
+if(needsDeviceRedirect){
+  gate.hidden=true;
+}else if(!openIfInstalled()){
   gate.hidden=false;document.documentElement.dataset.launchContext='browser';
   if(installTarget){
     for(const id of ['install-instructions','device-downloads','install-note','copy-install-link'])document.getElementById(id).hidden=true;

@@ -9,6 +9,20 @@ export function iPhoneBrowserInstallURL(scope = globalThis) {
   return iPhone && !isAppContext(scope) ? IPHONE_INSTALL_URL : null;
 }
 
+export function redirectIPhoneEdition(scope = globalThis, platform) {
+  const page = scope.document?.documentElement;
+  if (page?.dataset.transport !== 'direct-http') return false;
+  if ((platform ?? installationPlatform(scope)).startsWith('ios-')) {
+    page.dataset.iosDevice = 'true';
+    return false;
+  }
+  if (page.dataset.deviceRedirect !== 'true') {
+    page.dataset.deviceRedirect = 'true';
+    scope.location.replace('https://www.abbeedo.com/app');
+  }
+  return true;
+}
+
 // Runtime presentation only: an installed launch is detected from the browser,
 // never from a URL flag or a value saved by an earlier visit.
 export function isAppContext(scope = globalThis) {

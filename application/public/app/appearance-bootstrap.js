@@ -1,11 +1,11 @@
 import {consumeAppearanceHandoff,getSharedAccent,appearanceHandoffURL} from './shared-accent.js';
 import {applyAccentColors} from './accent-colors.js';
-import {iPhoneBrowserInstallURL} from './install-gate.js';
+import {iPhoneBrowserInstallURL,redirectIPhoneEdition} from './install-gate.js';
 
 // Bundled as a classic, blocking script at the beginning of each page body.
 // No page controls exist yet, so the saved appearance precedes their first paint.
 const doc=globalThis.document;
-if(doc?.body){
+if(doc?.body&&!redirectIPhoneEdition()){
  consumeAppearanceHandoff();
  const application=doc.documentElement.dataset.appearanceContext==='app';
  const iPhoneAppURL=!application&&doc.body.dataset.page==='home'?iPhoneBrowserInstallURL():null;
