@@ -12,6 +12,12 @@ const watchPurpose = watchEncoder.encode('abunasser-watch:v1');
 // Native players cannot read the browser's HttpOnly cookie. Their private,
 // media-only capability belongs to a separate cryptographic protocol.
 const watchExternalPurpose = watchEncoder.encode('abunasser-watch:external:v1');
+const watchDirectPurpose = watchEncoder.encode('abunasser-watch:direct:v1');
+const watchDirectSite = 'http://iphone.abbeedo.com';
+const watchDirectProvider = 'http://maglobalxx.xyz:2052';
+const watchDirectCors = {'Access-Control-Allow-Origin':watchDirectSite,'Vary':'Origin'};
+const watchDirectKinds = {live:'live',movie:'movie',episode:'series'};
+
 const watchVideoCodecs = new Set(['video/avc','video/hevc','video/av01','video/x-vnd.on2.vp9','video/x-vnd.on2.vp8','video/mp4v-es','video/mpeg2']);
 const watchAudioCodecs = new Set(['audio/mp4a-latm','audio/ac3','audio/eac3','audio/eac3-joc','audio/opus','audio/vorbis','audio/flac','audio/mpeg','audio/raw']);
 const watchPlaybackTags = new Set([
@@ -375,6 +381,34 @@ function watchStoredSource(value,room) {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['url','id','revision'].includes(key))||value.id!==room.id||!Number.isSafeInteger(value.revision)||value.revision!==room.mediaRevision)watchFail(403,'TOKEN');
   return value.url;
 }
+async function watchDirectItem(room,env) {
+  const source=new URL(watchStoredSource(await watchUnseal(room.source,env),room));
+  const match=/^\/(live|movie|series)\/[^/]{1,512}\/[^/]{1,512}\/([0-9]{1,15})\.(m3u8|ts|mp4|m4v|mov|mkv|webm|avi|flv|mpg|mpeg)$/i.exec(source.pathname);
+  if(source.origin!==watchDirectProvider||source.username||source.password||source.search||source.hash||
+     !match||match[1]!==watchDirectKinds[room.kind]||room.kind==='live'&&!/^(ts|m3u8)$/i.test(match[3]))return null;
+  return {kind:room.kind,id:match[2],extension:match[3].toLowerCase()};
+}
+async function watchDirect(request,env,url,room,state) {
+  if(request.method==='POST') {
+    if(request.headers.get('origin')!==url.origin)watchFail(403,'GUEST');
+    const guest=await watchGuest(request,env,room.id);
+    const input=await watchBody(request,128);watchFields(input,[]);
+    if(!await watchDirectItem(room,env))watchFail(400,'DIRECT_SOURCE');
+    const token=await watchSeal({id:room.id,guestHash:guest.hash,expiresAt:room.expiresAt},env,watchDirectPurpose);
+    return watchJson({url:watchDirectSite+'/watch-direct.html#id='+room.id+'&token='+token});
+  }
+  if(request.method!=='GET')watchFail(405,'METHOD');
+  if(request.headers.get('origin')!==watchDirectSite)watchFail(403,'GUEST');
+  const bearer=/^Bearer ([A-Za-z0-9_-]{40,1024})$/.exec(request.headers.get('authorization')||'');
+  if(!bearer)watchFail(403,'GUEST');
+  const ticket=await watchUnseal(bearer[1],env,watchDirectPurpose);
+  const guest=await watchRead(env,watchGuestKey(room.id));
+  if(!ticket||ticket.id!==room.id||ticket.expiresAt!==room.expiresAt||!guest||
+     !watchEqual(ticket.guestHash,guest.hash))watchFail(403,'GUEST');
+  const item=await watchDirectItem(room,env);
+  return watchJson({title:room.title,item,state,mediaRevision:room.mediaRevision,serverNow:Date.now()},200,watchDirectCors);
+}
+
 async function watchMediaResponse(request,env,origin,room,guest,assetToken,externalToken) {
   let source,cdnOrigins=[],owned=false;
   if(assetToken!==null) {
@@ -462,12 +496,18 @@ async function watchDiagnostics(env,origin) {
 }
 
 export async function watchParty(request,env) {
-  const url=new URL(request.url),diagnostic=url.pathname==='/api/watch/rooms/diagnostics',match=diagnostic?[]:/^\/api\/watch\/rooms(?:\/([a-f0-9-]+)(?:\/(state|claim|sync|media|asset|external))?)?$/.exec(url.pathname);
+  const url=new URL(request.url),diagnostic=url.pathname==='/api/watch/rooms/diagnostics',match=diagnostic?[]:/^\/api\/watch\/rooms(?:\/([a-f0-9-]+)(?:\/(state|claim|sync|media|asset|external|direct))?)?$/.exec(url.pathname);
   if(diagnostic&&!watchDiagnosticAllowed(request,env,url))return watchJson({error:'المسار غير موجود.'},404);
   if(!match)return watchJson({error:'المسار غير موجود.'},404);
   if(!env.BUCKET)return watchJson({error:'خدمة المشاهدة غير متاحة الآن.',code:'CONFIG'},503);
-  const origin=request.headers.get('origin');
-  if(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site')return watchJson({error:'الطلب غير مسموح.'},403);
+  const origin=request.headers.get('origin'),direct=match?.[2]==='direct';
+  const directReader=direct&&origin===watchDirectSite&&request.method==='GET';
+  const cors=directReader?watchDirectCors:{};
+  if(direct&&origin===watchDirectSite&&request.method==='OPTIONS'&&
+     request.headers.get('access-control-request-method')==='GET'&&!url.search&&watchId(match[1]))
+    return new Response(null,{status:204,headers:{...watchHeaders,...watchDirectCors,'Access-Control-Allow-Methods':'GET','Access-Control-Allow-Headers':'Authorization'}});
+  if(!directReader&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
+    return watchJson({error:'الطلب غير مسموح.'},403);
   try {
     if(diagnostic)return await watchDiagnostics(env,url.origin);
     const id=match[1],operation=match[2];
@@ -486,6 +526,7 @@ export async function watchParty(request,env) {
     else if(operation==='media') {if(url.searchParams.size>2||[...url.searchParams.keys()].some(key=>!['r','e'].includes(key))||url.searchParams.has('r')&&!/^[0-9]{1,8}$/.test(url.searchParams.get('r')||'')||url.searchParams.getAll('e').length>1||url.searchParams.getAll('r').length>1)watchFail(400,'INPUT');}
     else if(url.search)watchFail(400,'INPUT');
     const {room,state}=await watchLoad(env,id);
+    if(operation==='direct')return await watchDirect(request,env,url,room,state);
     if(operation==='claim') {
       if(request.method!=='POST')watchFail(405,'METHOD');
       // Browser claims require an explicit same-origin Origin header.
@@ -542,8 +583,8 @@ export async function watchParty(request,env) {
     watchFail(405,'METHOD');
   } catch(error) {
     const status=Number.isInteger(error?.status)?error.status:503,code=error?.code||'UNAVAILABLE';
-    const messages={ENDED:'انتهت جلسة المشاهدة أو غادر صاحبها.',CLAIMED:'الرابط مرتبط بمتصفح صديق آخر. اطلب رابطًا جديدًا.',SOURCE:'المصدر غير مهيأ للمشاركة. تواصل مع الدعم.',SOURCE_HOST:'خادم اشتراكك غير مفعّل للمشاهدة المشتركة بعد. أرسل اسم خادم المصدر للدعم لتفعيله.',SOURCE_URL:'عنوان المصدر أو منفذه غير مدعوم للمشاهدة المشتركة.',MEDIA:'تعذّر تشغيل المصدر. قد يقيّد المزود الاتصالات الإضافية أو صيغة الفيديو.',MANIFEST:'صيغة قائمة البث غير مدعومة للمشاركة.',RATE:'طلبات كثيرة. انتظر قليلًا ثم حاول مجددًا.',BUSY:'خدمة المشاهدة مشغولة الآن.',HOST:'جلسة المالك غير صالحة.',GUEST:'رابط المشاهدة غير صالح أو يحتاج فتح الدعوة.',TOKEN:'انتهت صلاحية رابط الفيديو.',RANGE:'نطاق الفيديو غير صالح.',CONFIG:'خدمة المشاهدة غير مهيأة.',SIZE:'الطلب أكبر من الحد المسموح.',INPUT:'بيانات الطلب غير صالحة.',JSON:'يلزم إرسال JSON.',METHOD:'طريقة الطلب غير مدعومة.'};
+    const messages={DIRECT_SOURCE:'التشغيل باشتراك الضيف متاح لمحتوى اشتراك ابوناصر.',ENDED:'انتهت جلسة المشاهدة أو غادر صاحبها.',CLAIMED:'الرابط مرتبط بمتصفح صديق آخر. اطلب رابطًا جديدًا.',SOURCE:'المصدر غير مهيأ للمشاركة. تواصل مع الدعم.',SOURCE_HOST:'خادم اشتراكك غير مفعّل للمشاهدة المشتركة بعد. أرسل اسم خادم المصدر للدعم لتفعيله.',SOURCE_URL:'عنوان المصدر أو منفذه غير مدعوم للمشاهدة المشتركة.',MEDIA:'تعذّر تشغيل المصدر. قد يقيّد المزود الاتصالات الإضافية أو صيغة الفيديو.',MANIFEST:'صيغة قائمة البث غير مدعومة للمشاركة.',RATE:'طلبات كثيرة. انتظر قليلًا ثم حاول مجددًا.',BUSY:'خدمة المشاهدة مشغولة الآن.',HOST:'جلسة المالك غير صالحة.',GUEST:'رابط المشاهدة غير صالح أو يحتاج فتح الدعوة.',TOKEN:'انتهت صلاحية رابط الفيديو.',RANGE:'نطاق الفيديو غير صالح.',CONFIG:'خدمة المشاهدة غير مهيأة.',SIZE:'الطلب أكبر من الحد المسموح.',INPUT:'بيانات الطلب غير صالحة.',JSON:'يلزم إرسال JSON.',METHOD:'طريقة الطلب غير مدعومة.'};
     const blockedHost=code==='SOURCE_HOST'&&typeof error.blockedHost==='string'&&/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(error.blockedHost)?error.blockedHost:null;
-    return watchJson({error:messages[code]||'تعذّر الاتصال بخدمة المشاهدة. حاول مجددًا.',code,...(blockedHost?{blockedHost}:{}),...(code==='MEDIA'&&Number.isInteger(error?.upstreamStatus)?{upstreamStatus:error.upstreamStatus}:{})},status);
+    return watchJson({error:messages[code]||'تعذّر الاتصال بخدمة المشاهدة. حاول مجددًا.',code,...(blockedHost?{blockedHost}:{}),...(code==='MEDIA'&&Number.isInteger(error?.upstreamStatus)?{upstreamStatus:error.upstreamStatus}:{})},status,cors);
   }
 }

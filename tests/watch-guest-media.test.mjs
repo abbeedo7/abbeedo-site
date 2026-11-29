@@ -123,3 +123,57 @@ test('a relayed HLS playlist keeps segments inside signed room assets',async()=>
  await session.request(session.room,{method:'DELETE',headers:{Authorization:'Bearer '+session.hostToken}});
  assert.equal((await session.guestMedia(asset)).status,410);
 });
+
+test('a direct handoff shares only playback metadata with the branded guest player',async()=>{
+ const {guest}=fixture({WATCH_FETCH:async()=>assert.fail('handoff must not fetch media')});
+ const session=await guest(),directSite='http://iphone.abbeedo.com';
+ const path=session.room+'/direct';
+ const post=(headers={})=>session.guestMedia(path,{Origin:origin,...headers},{method:'POST',data:{}});
+ assert.equal((await session.request(path,{method:'POST',data:{},headers:{Origin:origin}})).status,403);
+ const reply=await post();
+ assert.equal(reply.status,200);
+ const {url}=await reply.json(),handoff=new URL(url);
+ assert.equal(handoff.origin,directSite);
+ assert.equal(handoff.pathname,'/watch-direct.html');
+ assert.equal(handoff.search,'');
+ const token=new URLSearchParams(handoff.hash.slice(1)).get('token');
+ const headers={Origin:directSite,Authorization:'Bearer '+token,'Sec-Fetch-Site':'cross-site'};
+ const denied=await session.request(path,{headers:{...headers,Origin:'https://external.example'}});
+ assert.equal(denied.status,403);
+ assert.equal(denied.headers.has('access-control-allow-origin'),false);
+ const preflight=await session.request(path,{method:'OPTIONS',headers:{Origin:directSite,'Access-Control-Request-Method':'GET'}});
+ assert.equal(preflight.status,204);
+ assert.equal(preflight.headers.get('access-control-allow-origin'),directSite);
+ assert.equal(preflight.headers.get('access-control-allow-headers'),'Authorization');
+ const first=await session.request(path,{headers});
+ assert.equal(first.status,200);
+ assert.equal(first.headers.get('access-control-allow-origin'),directSite);
+ const state=await first.json();
+ assert.deepEqual(state.item,{kind:'live',id:'7',extension:'ts'});
+ for(const word of ['fixture-user','fixture-pass','maglobalxx','mediaUrl','hostToken','inviteToken'])assert.ok(!JSON.stringify(state).includes(word));
+ assert.equal((await session.request(session.state.mediaUrl.replace('?r=1','?r=1&e='+token))).status,403);
+ for(const [kind,route,id] of [['movie','movie','17'],['episode','series','19']]){
+  const update=await session.request(session.room+'/state',{method:'PUT',headers:{Authorization:'Bearer '+session.hostToken},
+   data:{positionMs:2200,durationMs:10000,playing:false,speed:1,liveOffsetMs:-1,
+    media:{kind,title:'Fixture title',url:'http://maglobalxx.xyz:2052/'+route+'/fixture-user/fixture-pass/'+id+'.mp4'}}});
+  assert.equal(update.status,200);
+  const snapshot=await session.request(path,{headers}).then(r=>r.json());
+  assert.deepEqual(snapshot.item,{kind,id,extension:'mp4'});
+  assert.equal(snapshot.state.positionMs,2200);
+  assert.equal(snapshot.state.playing,false);
+ }
+ await session.request(session.room,{method:'DELETE',headers:{Authorization:'Bearer '+session.hostToken}});
+ const closed=await session.request(path,{headers});
+ assert.equal(closed.status,410);
+ assert.equal(closed.headers.get('access-control-allow-origin'),directSite);
+});
+
+test('a demo or different provider does not create a direct handoff',async()=>{
+ const {guest}=fixture({WATCH_ALLOWED_HOSTS:'another.example'});
+ for(const url of [origin+'/watch-demo.ts','https://another.example/live/u/p/7.ts']){
+  const session=await guest(url);
+  const reply=await session.guestMedia(session.room+'/direct',{Origin:origin},{method:'POST',data:{}});
+  assert.equal(reply.status,400);
+  assert.equal((await reply.json()).code,'DIRECT_SOURCE');
+ }
+});

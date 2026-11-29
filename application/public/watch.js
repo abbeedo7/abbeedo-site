@@ -20,6 +20,7 @@
   const notice = $('notice');
   const progress = $('playback-progress');
   const externalButton = $('external-player-button');
+  const directButton = $('watch-direct-button');
   const externalPanel = $('external-player-panel');
   const externalStatus = $('external-player-status');
   const externalLink = $('external-vlc-link');
@@ -139,6 +140,7 @@
     muteButton.disabled = true;
     fullscreenButton.disabled = true;
     leaveButton.disabled = true;
+    directButton.hidden = true;
     clearExternal();
     setConnection(hasError ? 'error' : 'closed', hasError ? 'تعذّر الاتصال' : 'انتهت المشاهدة');
     showOverlay(title, description);
@@ -551,6 +553,7 @@
     const next = normalizeSnapshot(data, roundTripMs, receivedAt);
     snapshot = next;
     connected = true;
+    directButton.hidden = false;
     setConnection('connected', 'متصل بالجلسة');
     roomTitle.textContent = next.title;
     document.title = `${next.title} | ابوناصر TV`;
@@ -668,6 +671,37 @@
 
   muteButton.addEventListener('click', () => {
     video.muted = !video.muted;
+  });
+
+  directButton.addEventListener('click', async () => {
+    if (closed || !roomId || !snapshot || directButton.disabled) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    directButton.disabled = true;
+    directButton.textContent = 'جارٍ تجهيز التشغيل المباشر…';
+    try {
+      const reply = await fetch('/api/watch/rooms/' + roomId + '/direct', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+        headers: {'Content-Type': 'application/json'}, body: '{}', signal: controller.signal,
+      });
+      if (closed) return;
+      if (reply.status === 400) {
+        showNotice('التشغيل باشتراك الضيف متاح لمحتوى اشتراك ابوناصر.', 'error');
+        return;
+      }
+      if (!reply.ok) throw new Error('direct_unavailable');
+      const {url} = await reply.json();
+      const target = new URL(url);
+      if (target.origin !== 'http://iphone.abbeedo.com' || target.pathname !== '/watch-direct.html' ||
+          target.search || target.username || target.password || !target.hash) throw new Error('invalid_direct_url');
+      if (!closed) window.location.assign(target.href);
+    } catch (_) {
+      if (!closed) showNotice('تعذّر تجهيز التشغيل المباشر. أعد المحاولة من نفس الدعوة.', 'error');
+    } finally {
+      clearTimeout(timeout);
+      directButton.disabled = false;
+      directButton.textContent = 'شاهد باشتراكك';
+    }
   });
 
   externalButton.addEventListener('click', async () => {
