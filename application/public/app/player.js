@@ -216,7 +216,14 @@ export function createPlayer({video, onStatus, onProgress, onEnded, onError} = {
       if((source.nativePreferred||continueNative)&&nativeAvailable()&&await useNative())return true;
       await startCandidate(generation); return true;
     },
-    stop() {progress(); generation++; if (nativeMode) native('stop').catch(() => {}); cleanupEngine();clearTimeout(sleepTimer);sleepTimer = null;item = null;source = null;position = 0;playing = false;nativeMode = false;},
+    stop({waitForNative = false} = {}) {
+      progress(); generation++;
+      const pending = nativeMode ? native('stop') : null;
+      cleanupEngine(); clearTimeout(sleepTimer); sleepTimer = null;
+      item = null; source = null; position = 0; playing = false; nativeMode = false;
+      if (waitForNative) return pending;
+      pending?.catch(() => {});
+    },
     pause() {if (nativeMode) return native('pause');video.pause();},
     resume() {if (nativeMode) return native('resume');return video.play();},
     seek(seconds) {if (!item || item.kind === 'live') return false;const value = Math.max(0, Number(seconds) || 0), duration = state().duration;const target = duration ? Math.min(value, Math.max(0,duration-0.1)) : value;if (nativeMode) return native('seek',{position:target});video.currentTime = target;position=target;progress();return true;},
