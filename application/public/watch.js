@@ -301,6 +301,16 @@
     externalButton.disabled = false;
   }
 
+  function providerError(code, upstreamStatus) {
+    if (['SOURCE_HOST','SOURCE_URL','SOURCE'].includes(code)) {
+      return 'تعذّر الوصول إلى خادم البث بعد تحويل المصدر. رمز الدعم: ' + code + '.';
+    }
+    if (code !== 'MEDIA') return '';
+    if (upstreamStatus) return 'خادم المزود رفض تشغيل الفيديو للضيف (HTTP ' + upstreamStatus +
+      '). تحقق من صلاحية المصدر وإتاحة المشاهدة المتزامنة في الاشتراك.';
+    return 'تعذّر الوصول إلى فيديو المزود. أعد المحاولة أو انتظر تغيير القناة من صاحب الجلسة. رمز الدعم: MEDIA.';
+  }
+
   function clearExternal() {
     if (externalRequest) externalRequest.abort(); externalRequest = null;
     externalMediaUrl = null;
@@ -394,7 +404,17 @@
     else showOverlay('جارٍ تجهيز المحتوى', 'لحظات ويصبح المحتوى جاهزًا للمشاهدة.');
     updatePlaybackStatus();
     let mediaType = detectedRevision === room.revision ? detectedType : room.mediaType;
-    if (detectedRevision !== room.revision) {
+    // A known continuous stream should have a single upstream request. Start
+    // only after the guest taps Play and let the player read the same response.
+    const continuous = room.kind === 'live' && window.WatchMedia?.transportType(room.mediaType);
+    if (continuous && !started) {
+      loading = false;
+      sourceReady = true;
+      showOverlay('أهلًا بك في المشاهدة', 'اضغط للبدء. سيبقى التشغيل متزامنًا مع صاحب الجلسة.', 'start');
+      updatePlaybackStatus();
+      return;
+    }
+    if (!continuous && detectedRevision !== room.revision) {
       const controller = new AbortController();
       sourceController = controller;
       sourceTimeout = setTimeout(() => controller.abort(), 12000);
@@ -410,13 +430,10 @@
           return;
         }
         if (!response.ok) {
-          const code = window.WatchMedia?.errorCode ? await window.WatchMedia.errorCode(response) : '';
+          const details = await window.WatchMedia.errorDetails(response);
           if (closed || generation !== sourceGeneration) return;
-          if (['SOURCE_HOST','SOURCE_URL','SOURCE'].includes(code)) {
-            sourceError('تعذّر الوصول إلى خادم البث بعد تحويل المصدر. أرسل رمز الدعم لصاحب الاشتراك: ' + code + '.', true, false);
-            return;
-          }
-          if (code === 'MEDIA') { sourceError('تعذّر الوصول إلى فيديو المزود. قد تكون وصلة المصدر أو الاتصالات الإضافية غير متاحة. رمز الدعم: MEDIA.', true, false); return; }
+          const message = providerError(details.code, details.upstreamStatus);
+          if (message) { sourceError(message, true, false); return; }
           throw new Error('source_unavailable');
         }
         await response.body?.cancel();
@@ -494,7 +511,11 @@
       transport.on(mse.Events.ERROR, (_type, _detail, info) => {
         if (closed || generation !== sourceGeneration) return;
         if (info && [401, 403, 410].includes(info.code)) stopSession('انتهت جلسة المشاهدة', 'أغلق صاحب الدعوة الجلسة أو انتهت صلاحيتها.');
-        else sourceError(codecMessage());
+        else {
+          const message = providerError(info?.watchCode, info?.upstreamStatus);
+          if (message) sourceError(message, true, false);
+          else sourceError(codecMessage());
+        }
       });
       transport.on(mse.Events.MEDIA_INFO, () => { if (!closed && generation === sourceGeneration) synchronize(); });
       transport.attachMediaElement(video); transport.load();
@@ -640,7 +661,8 @@
     const action = overlayAction;
     started = true;
     overlay.hidden = true;
-    if (action === 'retry' && retrySource) loadSource(snapshot);
+    if ((action === 'retry' && retrySource) ||
+        (!playbackEngine && snapshot.kind === 'live' && window.WatchMedia?.transportType(snapshot.mediaType))) loadSource(snapshot);
     else synchronize();
   });
 

@@ -152,7 +152,7 @@ function watchMedia(input,env,origin) {
   watchFields(input,['url','title','kind','videoCodec','audioCodec']);
   if(typeof input.title!=='string'||!input.title.trim()||input.title.length>180||/[\u0000-\u001f\u007f]/.test(input.title)||!['live','movie','episode'].includes(input.kind))watchFail(400,'INPUT');
   const url=watchAllowedUrl(input.url,env,origin);
-  const mediaType=/\.m3u8$/i.test(url.pathname)?'application/vnd.apple.mpegurl':/\.mp4$/i.test(url.pathname)?'video/mp4':/\.webm$/i.test(url.pathname)?'video/webm':null;
+  const mediaType=/\.(?:ts|m2ts)$/i.test(url.pathname)?'video/mp2t':/\.m3u8$/i.test(url.pathname)?'application/vnd.apple.mpegurl':/\.mp4$/i.test(url.pathname)?'video/mp4':/\.webm$/i.test(url.pathname)?'video/webm':null;
   return {url:url.href,title:input.title.trim(),kind:input.kind,mediaType,videoCodec:watchCodec(input.videoCodec,watchVideoCodecs),audioCodec:watchCodec(input.audioCodec,watchAudioCodecs)};
 }
 function watchPlayback(input) {
@@ -223,7 +223,17 @@ function watchEmbeddedAsset(url,env,headers,method) {
   }
   return new Response(method==='HEAD'?null:bytes,{headers:output});
 }
-async function watchFetch(url,env,origin,headers,method='GET',cdnOrigins=[],probe) {
+async function watchFetch(url,env,origin,headers,method='GET',cdnOrigins=[],{probe,signal,owned=false}={}) {
+  const fallback=env.WATCH_FALLBACK;
+  const throughOwned=async (target,asset)=>{
+    const result=await fallback.fetch(target,{method,headers,signal,asset}).catch(()=>watchFail(502,'MEDIA'));
+    if(!result.response.ok&&result.response.status!==416)throw watchUpstreamError(result.response,'owned');
+    return {...result,cdnOrigins:[],owned:true};
+  };
+  if(owned){
+    if(!fallback)watchFail(403,'TOKEN');
+    return throughOwned(url,true);
+  }
   let current=watchScopedUrl(url,env,origin,cdnOrigins),approved=[...cdnOrigins];
   const trusted=approved.length>0||watchTrustedStream(url,env,origin);
   const deadline=Date.now()+(probe?4500:75000);
@@ -233,7 +243,13 @@ async function watchFetch(url,env,origin,headers,method='GET',cdnOrigins=[],prob
     if(current.origin===origin&&env.WATCH_DEMO_ASSETS)return {response:watchEmbeddedAsset(current,env,headers,method),url:current.href,cdnOrigins:approved};
     if(Date.now()>=deadline)watchFail(502,'MEDIA');
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(15000,Math.max(1,deadline-Date.now())));let response;
-    try {response=await fetch(current.href,{method,headers,redirect:'manual',signal:controller.signal});}finally{clearTimeout(timer);}
+    try {
+      response=await (env.WATCH_FETCH||globalThis.fetch)(current.href,{method,headers,redirect:'manual',
+        signal:signal?AbortSignal.any([signal,controller.signal]):controller.signal});
+    } catch {
+      if(!signal?.aborted&&!probe)console.warn('watch media transport failed');
+      watchFail(502,'MEDIA');
+    } finally{clearTimeout(timer);}
     if([301,302,303,307,308].includes(response.status)) {
       const location=response.headers.get('location'),cancelled=response.body?.cancel();if(probe)cancelled?.catch(()=>{});else await cancelled;if(!location)watchFail(502,'MEDIA');
       let target;try{target=new URL(location,current);}catch{watchFail(400,'SOURCE_URL');}
@@ -249,10 +265,23 @@ async function watchFetch(url,env,origin,headers,method='GET',cdnOrigins=[],prob
       continue;
     }
     if(response.status===416&&headers.Range)return {response,url:current.href,cdnOrigins:approved};
-    if(!response.ok){if(probe)return {response,url:current.href,cdnOrigins:approved};await response.body?.cancel();watchFail(502,'MEDIA');}
+    if(!response.ok){
+      if(probe)return {response,url:current.href,cdnOrigins:approved};
+      if(fallback&&trusted&&current.href===url&&fallback.canRetry(current,response)){
+        void response.body?.cancel().catch(()=>{});
+        return throughOwned(current.href,false);
+      }
+      throw watchUpstreamError(response,'direct');
+    }
     return {response,url:current.href,cdnOrigins:approved};
   }
   watchFail(502,'MEDIA');
+}
+function watchUpstreamError(response,transport){
+  const upstreamStatus=response.status;
+  void response.body?.cancel().catch(()=>{});
+  console.warn('watch media upstream status='+upstreamStatus+' transport='+transport);
+  return {status:502,code:'MEDIA',upstreamStatus};
 }
 async function watchManifest(response,limit=1024*1024) {
   if(Number(response.headers.get('content-length')||0)>limit){await response.body?.cancel();watchFail(502,'MANIFEST');}
@@ -263,12 +292,15 @@ async function watchManifest(response,limit=1024*1024) {
   const bytes=new Uint8Array(size);let at=0;for(const part of chunks){bytes.set(part,at);at+=part.length;}
   try {return watchDecoder.decode(bytes);}catch{watchFail(502,'MANIFEST');}
 }
-async function watchAssetUrl(value,base,room,env,origin,externalToken,cdnOrigins) {
-  const url=watchScopedUrl(watchResolveUrl(value,base).href,env,origin,cdnOrigins).href;
-  const token=await watchSeal({url,id:room.id,revision:room.mediaRevision,expiresAt:room.expiresAt,...(cdnOrigins.length?{cdnOrigins}:{})},env);
+async function watchAssetUrl(value,base,room,env,origin,externalToken,cdnOrigins,owned) {
+  let url;
+  if(owned){
+    try{url=env.WATCH_FALLBACK.assetURL(value,base);}catch{watchFail(502,'MANIFEST');}
+  }else url=watchScopedUrl(watchResolveUrl(value,base).href,env,origin,cdnOrigins).href;
+  const token=await watchSeal({url,id:room.id,revision:room.mediaRevision,expiresAt:room.expiresAt,...(cdnOrigins.length?{cdnOrigins}:{}),...(owned?{owned:true}:{})},env);
   return '/api/watch/rooms/'+room.id+'/asset?t='+token+(externalToken?'&e='+externalToken:'');
 }
-async function watchRewrite(text,base,room,env,origin,externalToken,cdnOrigins=[]) {
+async function watchRewrite(text,base,room,env,origin,externalToken,cdnOrigins=[],owned=false) {
   if(!text.trimStart().startsWith('#EXTM3U'))watchFail(502,'MANIFEST');
   if(/\{\$/.test(text))watchFail(502,'MANIFEST');
   const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/);if(lines.length>10000)watchFail(502,'MANIFEST');
@@ -276,17 +308,17 @@ async function watchRewrite(text,base,room,env,origin,externalToken,cdnOrigins=[
   const add=line=>{outputSize+=line.length;if(outputSize>4*1024*1024)watchFail(502,'MANIFEST');result.push(line);};
   for(const rawLine of lines) {
     const line=rawLine.trim();
-    if(line&&!line.startsWith('#')){if(++assets>4096)watchFail(502,'MANIFEST');add(await watchAssetUrl(line,base,room,env,origin,externalToken,cdnOrigins));}
+    if(line&&!line.startsWith('#')){if(++assets>4096)watchFail(502,'MANIFEST');add(await watchAssetUrl(line,base,room,env,origin,externalToken,cdnOrigins,owned));}
     else {
       // Session data, comments, ad metadata and unknown extensions are not
       // required to decode the video and may echo provider account details.
       if(line.startsWith('#')&&!watchPlaybackTags.has(line.split(':',1)[0]))continue;
       let rewritten=line;
-      for(const match of line.matchAll(/URI="([^"]+)"/g)){if(++assets>4096)watchFail(502,'MANIFEST');rewritten=rewritten.replace(match[0],'URI="'+await watchAssetUrl(match[1],base,room,env,origin,externalToken,cdnOrigins)+'"');}
+      for(const match of line.matchAll(/URI="([^"]+)"/g)){if(++assets>4096)watchFail(502,'MANIFEST');rewritten=rewritten.replace(match[0],'URI="'+await watchAssetUrl(match[1],base,room,env,origin,externalToken,cdnOrigins,owned)+'"');}
       // Optional titles/comments are not needed for playback and may echo a
       // provider URL. Other URL-valued attributes are scoped as opaque assets.
       if(rewritten.startsWith('#EXTINF:'))rewritten=rewritten.split(',')[0]+',';
-      for(const match of rewritten.matchAll(/([A-Z0-9-]+)="(https?:\/\/[^\"]+)"/g)){if(++assets>4096)watchFail(502,'MANIFEST');rewritten=rewritten.replace(match[0],match[1]+'="'+await watchAssetUrl(match[2],base,room,env,origin,externalToken,cdnOrigins)+'"');}
+      for(const match of rewritten.matchAll(/([A-Z0-9-]+)="(https?:\/\/[^\"]+)"/g)){if(++assets>4096)watchFail(502,'MANIFEST');rewritten=rewritten.replace(match[0],match[1]+'="'+await watchAssetUrl(match[2],base,room,env,origin,externalToken,cdnOrigins,owned)+'"');}
       if(/https?:\/\//i.test(rewritten))watchFail(502,'MANIFEST');
       add(rewritten);
     }
@@ -344,20 +376,23 @@ function watchStoredSource(value,room) {
   return value.url;
 }
 async function watchMediaResponse(request,env,origin,room,guest,assetToken,externalToken) {
-  let source,cdnOrigins=[];
+  let source,cdnOrigins=[],owned=false;
   if(assetToken!==null) {
     const asset=await watchUnseal(assetToken,env);
-    if(!asset||typeof asset!=='object'||Array.isArray(asset)||Object.keys(asset).some(key=>!['url','id','revision','expiresAt','cdnOrigins'].includes(key))||asset.id!==room.id||!Number.isSafeInteger(asset.revision)||asset.revision!==room.mediaRevision||!Number.isSafeInteger(asset.expiresAt)||asset.expiresAt!==room.expiresAt||asset.expiresAt<=Date.now())watchFail(403,'TOKEN');
+    if(!asset||typeof asset!=='object'||Array.isArray(asset)||Object.keys(asset).some(key=>!['url','id','revision','expiresAt','cdnOrigins','owned'].includes(key))||asset.id!==room.id||!Number.isSafeInteger(asset.revision)||asset.revision!==room.mediaRevision||!Number.isSafeInteger(asset.expiresAt)||asset.expiresAt!==room.expiresAt||asset.expiresAt<=Date.now())watchFail(403,'TOKEN');
     cdnOrigins=watchCdnOrigins(asset.cdnOrigins);
-    try{source=watchScopedUrl(asset.url,env,origin,cdnOrigins).href;}catch{watchFail(403,'TOKEN');}
+    if(asset.owned!==undefined&&(asset.owned!==true||cdnOrigins.length))watchFail(403,'TOKEN');
+    owned=asset.owned===true;
+    try{source=owned?env.WATCH_FALLBACK.assetURL(asset.url,undefined):watchScopedUrl(asset.url,env,origin,cdnOrigins).href;}catch{watchFail(403,'TOKEN');}
   } else {
     const stored=await watchUnseal(room.source,env);
     source=watchAllowedUrl(watchStoredSource(stored,room),env,origin).href;
   }
   const range=request.headers.get('range');if(range&&!/^bytes=(?:[0-9]{1,15}-[0-9]{0,15}|-[0-9]{1,15})$/.test(range))watchFail(416,'RANGE');
   const headers={Accept:'*/*','User-Agent':'Abunasser-TV-Watch/3.8'};
-  if(range&&!/\.m3u8(?:\?|$)/i.test(source))headers.Range=range;
-  const fetched=await watchFetch(source,env,origin,headers,request.method,cdnOrigins);let response=fetched.response;
+  const liveTransport=assetToken===null&&room.kind==='live'&&/\.(?:ts|m2ts)(?:\?|$)/i.test(source);
+  if(range&&!liveTransport&&!/\.m3u8(?:\?|$)/i.test(source))headers.Range=range;
+  const fetched=await watchFetch(source,env,origin,headers,request.method,cdnOrigins,{signal:request.signal,owned});let response=fetched.response;
   if(response.status===416) {
     const contentRange=response.headers.get('content-range');await response.body?.cancel();
     return new Response(null,{status:416,headers:{...watchHeaders,...(/^bytes \*\/[0-9]{1,15}$/.test(contentRange||'')?{'Content-Range':contentRange}:{})}});
@@ -376,7 +411,7 @@ async function watchMediaResponse(request,env,origin,room,guest,assetToken,exter
   if(hls) {
     if(request.method==='HEAD'){await response.body?.cancel();return new Response(null,{headers:{...watchHeaders,'Content-Type':'application/vnd.apple.mpegurl'}});}
     const text=await watchManifest(response);
-    return new Response(await watchRewrite(text,fetched.url,room,env,origin,externalToken,fetched.cdnOrigins),{headers:{...watchHeaders,'Content-Type':'application/vnd.apple.mpegurl'}});
+    return new Response(await watchRewrite(text,fetched.url,room,env,origin,externalToken,fetched.cdnOrigins,fetched.owned),{headers:{...watchHeaders,'Content-Type':'application/vnd.apple.mpegurl'}});
   }
   if(!/^(?:video\/|audio\/|application\/(?:octet-stream|mp4|vnd\.apple\.mpegurl))/.test(type)){await response.body?.cancel();watchFail(502,'MEDIA');}
   const output=new Headers({...watchHeaders,'Content-Type':type,'Content-Disposition':'inline'});
@@ -418,7 +453,7 @@ async function watchDiagnostics(env,origin) {
       if(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(parsed.hostname))probe.sourceHost=parsed.hostname;
       probe.port=Number(parsed.port||(parsed.protocol==='http:'?80:443));
       const source=watchAllowedUrl(value,env,origin).href;
-      const fetched=await watchFetch(source,env,origin,{Accept:'*/*','User-Agent':'Abunasser-TV-Watch/3.8',Range:'bytes=0-0'},'GET',[],probe);
+      const fetched=await watchFetch(source,env,origin,{Accept:'*/*','User-Agent':'Abunasser-TV-Watch/3.8',Range:'bytes=0-0'},'GET',[],{probe});
       fetched.response.body?.cancel().catch(()=>{});probe.code='HTTP_'+fetched.response.status;
     } catch(error){probe.code=['SOURCE_HOST','SOURCE_URL','TOKEN','MEDIA','MANIFEST','CONFIG','STORAGE'].includes(error?.code)?error.code:'UNAVAILABLE';}
     return probe;
@@ -509,6 +544,6 @@ export async function watchParty(request,env) {
     const status=Number.isInteger(error?.status)?error.status:503,code=error?.code||'UNAVAILABLE';
     const messages={ENDED:'انتهت جلسة المشاهدة أو غادر صاحبها.',CLAIMED:'الرابط مرتبط بمتصفح صديق آخر. اطلب رابطًا جديدًا.',SOURCE:'المصدر غير مهيأ للمشاركة. تواصل مع الدعم.',SOURCE_HOST:'خادم اشتراكك غير مفعّل للمشاهدة المشتركة بعد. أرسل اسم خادم المصدر للدعم لتفعيله.',SOURCE_URL:'عنوان المصدر أو منفذه غير مدعوم للمشاهدة المشتركة.',MEDIA:'تعذّر تشغيل المصدر. قد يقيّد المزود الاتصالات الإضافية أو صيغة الفيديو.',MANIFEST:'صيغة قائمة البث غير مدعومة للمشاركة.',RATE:'طلبات كثيرة. انتظر قليلًا ثم حاول مجددًا.',BUSY:'خدمة المشاهدة مشغولة الآن.',HOST:'جلسة المالك غير صالحة.',GUEST:'رابط المشاهدة غير صالح أو يحتاج فتح الدعوة.',TOKEN:'انتهت صلاحية رابط الفيديو.',RANGE:'نطاق الفيديو غير صالح.',CONFIG:'خدمة المشاهدة غير مهيأة.',SIZE:'الطلب أكبر من الحد المسموح.',INPUT:'بيانات الطلب غير صالحة.',JSON:'يلزم إرسال JSON.',METHOD:'طريقة الطلب غير مدعومة.'};
     const blockedHost=code==='SOURCE_HOST'&&typeof error.blockedHost==='string'&&/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(error.blockedHost)?error.blockedHost:null;
-    return watchJson({error:messages[code]||'تعذّر الاتصال بخدمة المشاهدة. حاول مجددًا.',code,...(blockedHost?{blockedHost}:{})},status);
+    return watchJson({error:messages[code]||'تعذّر الاتصال بخدمة المشاهدة. حاول مجددًا.',code,...(blockedHost?{blockedHost}:{}),...(code==='MEDIA'&&Number.isInteger(error?.upstreamStatus)?{upstreamStatus:error.upstreamStatus}:{})},status);
   }
 }

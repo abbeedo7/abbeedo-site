@@ -1,5 +1,5 @@
 import {routeTVAPI} from './tv-api.mjs';
-import {handleOwnedClient,handleOwnedClientMedia} from './owned-client-relay.mjs';
+import {handleOwnedClient,handleOwnedClientMedia,ownedWatchTransport} from './owned-client-relay.mjs';
 import {watchParty} from '../../worker/watch-party.mjs';
 import {devicePairing} from '../../worker/device-pairing.mjs';
 import {announcements} from '../../worker/announcements.mjs';
@@ -22,7 +22,7 @@ export async function routeAPI(request,env){
     if(path==='/api/media')return await handleOwnedClientMedia(boundedMediaRequest(request),env);
     if(path==='/api/relay'||path==='/api/stream')return await relay(boundedMediaRequest(request),env);
     if(path==='/api/watch/rooms/diagnostics')return Response.json({error:'Not found'},{status:404,headers});
-    if(path==='/api/watch/rooms'||path.startsWith('/api/watch/rooms/'))return await watchParty(boundedMediaRequest(request),env);
+    if(path==='/api/watch/rooms'||path.startsWith('/api/watch/rooms/'))return await watchParty(boundedMediaRequest(request),{...env,WATCH_FALLBACK:ownedWatchTransport(env)});
     if(path==='/api/device-pairings'||path.startsWith('/api/device-pairings/'))return await devicePairing(request,env);
     if(path==='/api/announcements'||path==='/api/admin/announcements')return await announcements(request,env);
     if(['/api/admin/login','/api/admin/logout','/api/admin/session'].includes(path))return await adminAuth(request,env);

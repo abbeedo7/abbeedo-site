@@ -6,20 +6,20 @@
     : /^(?:video\/(?:x-flv|flv)|application\/x-flv)$/.test(mime(value)) ? 'flv' : null;
   const isHls = (value) => mime(value) === 'hls' || /mpegurl/.test(mime(value));
   const knownType = (value) => isHls(value) || !!transportType(value) || /^(?:video|audio)\//.test(mime(value));
-  async function errorCode(response) {
-    if (!response.body || !/application\/json/i.test(response.headers.get('Content-Type') || '')) return '';
+  async function errorDetails(response) {
+    if (!response.body || !/application\/json/i.test(response.headers.get('Content-Type') || '')) return {};
     const reader = response.body.getReader(); let bytes = 0, text = '';
     try {
       for (;;) {
         const part = await reader.read(); if (part.done) break;
-        bytes += part.value.byteLength; if (bytes > 4096) return '';
-        // The only retained value is a bounded ASCII protocol code. The Arabic
-        // error text and any arbitrary upstream details are never displayed.
+        bytes += part.value.byteLength; if (bytes > 4096) return {};
         for (const value of part.value) text += String.fromCharCode(value);
       }
-      const code = JSON.parse(text).code;
-      return ['SOURCE_HOST','SOURCE_URL','SOURCE','MEDIA','MANIFEST','RANGE','RATE','BUSY','CONFIG','ENDED','GUEST','TOKEN'].includes(code) ? code : '';
-    } catch (_) { return ''; }
+      // Keep only protocol fields. Never display arbitrary provider output.
+      const {code, upstreamStatus} = JSON.parse(text);
+      if (!['SOURCE_HOST','SOURCE_URL','SOURCE','MEDIA','MANIFEST','RANGE','RATE','BUSY','CONFIG','ENDED','GUEST','TOKEN'].includes(code)) return {};
+      return {code, ...(Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599 ? {upstreamStatus} : {})};
+    } catch (_) { return {}; }
     finally { await reader.cancel().catch(() => {}); }
   }
 
@@ -44,11 +44,19 @@
         const to = Number.isSafeInteger(range.to) && range.to >= from ? range.to : -1;
         const headers = {}; if (from || to >= 0) headers.Range = 'bytes=' + from + '-' + (to >= 0 ? to : '');
         const arm = () => { if (this.timer !== null) clearTimeout(this.timer); this.timer = setTimeout(() => controller.abort(), 20000); };
-        const fail = (code, kind = mpegts.LoaderErrors.EXCEPTION) => { this._status = mpegts.LoaderStatus.kError; if (this._onError) this._onError(kind, {code, msg: 'Watch media transport failed'}); };
+        const fail = (code, kind = mpegts.LoaderErrors.EXCEPTION, details = {}) => {
+          this._status = mpegts.LoaderStatus.kError;
+          if (this._onError) this._onError(kind, {...details, watchCode: details.code, code, msg: 'Watch media transport failed'});
+        };
         arm();
         fetch(source.url, {method: 'GET', headers, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal}).then(async response => {
           if (this.controller !== controller) { await response.body?.cancel(); return; }
-          if (!response.ok || (from > 0 && response.status !== 206)) { await response.body?.cancel(); fail(response.status, mpegts.LoaderErrors.HTTP_STATUS_CODE_INVALID); return; }
+          if (!response.ok || (from > 0 && response.status !== 206)) {
+            const details = await errorDetails(response);
+            if (!response.body?.locked) await response.body?.cancel().catch(() => {});
+            if (this.controller === controller) fail(response.status, mpegts.LoaderErrors.HTTP_STATUS_CODE_INVALID, details);
+            return;
+          }
           const length = Number(response.headers.get('Content-Length'));
           if (Number.isSafeInteger(length) && length > 0 && this._onContentLengthKnown) this._onContentLengthKnown(length);
           if (!response.body) { fail(-1); return; }
@@ -68,5 +76,5 @@
       }
     };
   }
-  window.WatchMedia = {mime, isHls, transportType, knownType, errorCode, externalLaunchUrl, createLoader};
+  window.WatchMedia = {mime, isHls, transportType, knownType, errorDetails, externalLaunchUrl, createLoader};
 })();

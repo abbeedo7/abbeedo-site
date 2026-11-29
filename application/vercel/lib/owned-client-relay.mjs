@@ -1,4 +1,4 @@
-import {handleClient,handleClientMedia} from '../../worker/client-api.mjs';
+import {handleClient,handleClientMedia,isUpstreamEdgeBlock} from '../../worker/client-api.mjs';
 
 // This is a deliberately pinned, user-owned transport. Configuration cannot
 // turn it into a general proxy or change the destination of subscription data.
@@ -120,6 +120,21 @@ async function ownedProviderFetch(value,options,env){
  const resolution=await ownedResolve({op:'resolve',kind:'live',account:{mode:'direct',url}},env,options?.signal);
  const result=await ownedFetch(ownedMediaURL(resolution.url),env,{signal:options?.signal});
  return streamResponse(result,{headers:new Headers({'Content-Type':result.response.headers.get('content-type')||'application/octet-stream'})});
+}
+export function ownedWatchTransport(env){
+ if(!configured(env))return undefined;
+ return {
+  canRetry(url,response){return url.origin===PROVIDER_ORIGIN&&isUpstreamEdgeBlock(response);},
+  assetURL(value,base){return ownedMediaURL(new URL(value,base).href);},
+  async fetch(url,{method,headers,signal,asset}){
+   const mediaURL=asset?ownedMediaURL(url):ownedMediaURL((await ownedResolve({
+    op:'resolve',kind:'live',account:{mode:'direct',url:providerURL(url)}
+   },env,signal)).url);
+   const result=await ownedFetch(mediaURL,env,{method,range:headers.Range,signal});
+   if(method==='HEAD'){cancelBody(result.response);result.cancel();return {response:new Response(null,{status:result.response.status,headers:result.response.headers}),url:mediaURL};}
+   return {response:streamResponse(result,{headers:result.response.headers,readTimeout:20000,maximum:512*1024*1024}),url:mediaURL};
+  },
+ };
 }
 async function blocked(response){
  if(response.status!==502||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')||''))return false;
