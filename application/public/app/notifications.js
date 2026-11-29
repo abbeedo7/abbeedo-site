@@ -160,7 +160,7 @@ function abortable(value, signal) {
  * silently; at most three newest announcements alert per poll after that.
  * shouldDeliver allows foreground toasts without enabling OS notifications.
  */
-export function createAnnouncementMonitor({fetcher = (...args) => globalThis.fetch(...args), endpoint = '/api/announcements', onMessage = () => {}, isEnabled = () => true, shouldDeliver = () => true, intervalMs = 60000} = {}) {
+export function createAnnouncementMonitor({fetcher = (...args) => globalThis.fetch(...args), endpoint = '/api/announcements', onMessage = () => {}, isEnabled = () => true, shouldDeliver = () => true, showOnFirstPoll = false, intervalMs = 60000} = {}) {
   const saved = storedIDs();
   let initialized = saved.initialized, seen = new Set(saved.ids), running = false, timer = null, timeout = null, controller = null, inFlight = null, inFlightGeneration = -1, generation = 0;
   const delay = Math.max(15000, Math.min(900000, Number(intervalMs) || 60000));
@@ -196,7 +196,10 @@ export function createAnnouncementMonitor({fetcher = (...args) => globalThis.fet
         if (!seen.has(message.id)) fresh.push(message);
         seen.add(message.id);
       }
-      if (!initialized) {initialized = true;save();return {status: 'seeded', count: 0};}
+      if (!initialized) {
+        initialized = true;
+        if (!showOnFirstPoll) {save();return {status: 'seeded', count: 0};}
+      }
       save();
       let count = 0;
       for (const message of fresh.slice(-MAX_ALERTS)) {

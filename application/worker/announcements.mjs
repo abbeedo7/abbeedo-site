@@ -1,16 +1,34 @@
 import {adminSession} from './admin-auth.mjs';
 const announcementHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
-function announcementJson(data,status=200){return Response.json(data,{status,headers:announcementHeaders})}
+const iPhoneOrigin='http://iphone.abbeedo.com';
+// One delivery test for the installed apps. It expires after 24 hours.
+const updateNoticeTest={
+ id:'c119dfe5-a51a-4547-9ee6-52cdfeeca851',
+ title:'اختبار إشعار تحديث أبوناصر TV',
+ body:'هذا إشعار تجريبي فقط. ما تحتاج تحمل أي تحديث.',
+ createdAt:Date.parse('2026-11-29T03:45:13.947Z'),
+ expiresAt:Date.parse('2026-11-30T03:45:13.947Z')
+};
+function announcementJson(data,status=200,origin){
+ const headers=new Headers(announcementHeaders);
+ if(origin!==undefined){
+  headers.set('Vary','Origin');
+  if(origin===iPhoneOrigin)headers.set('Access-Control-Allow-Origin',origin);
+ }
+ return Response.json(data,{status,headers});
+}
 export async function announcements(request,env){
  const path=new URL(request.url).pathname,admin=path.startsWith('/api/admin/');
+ const publicReadOrigin=!admin&&request.method==='GET'?request.headers.get('origin'):undefined;
  if(admin&&!await adminSession(request,env))return announcementJson({error:'سجّل الدخول بإيميل وكلمة مرور الإدارة.'},403);
- if(!env.BUCKET)return announcementJson({error:'خدمة التنبيهات غير مهيأة.'},503);
+ if(!env.BUCKET)return announcementJson({error:'خدمة التنبيهات غير مهيأة.'},503,publicReadOrigin);
  const now=Date.now();
  if(request.method==='GET'){
   const listed=await env.BUCKET.list({prefix:'announcements/',limit:100});
   const rows=await Promise.all(listed.objects.map(async o=>{const item=await env.BUCKET.get(o.key);return item?item.json():null}));
+  if(!admin&&now>=updateNoticeTest.createdAt&&now<updateNoticeTest.expiresAt)rows.push(updateNoticeTest);
   const messages=rows.filter(m=>m&&m.expiresAt>now).sort((a,b)=>a.createdAt-b.createdAt).slice(-30);
-  return announcementJson({messages});
+  return announcementJson({messages},200,publicReadOrigin);
  }
  if(!admin)return announcementJson({error:'Method not allowed'},405);
  if(request.headers.get('origin')!==new URL(request.url).origin)return announcementJson({error:'Forbidden'},403);
