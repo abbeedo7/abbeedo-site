@@ -5,11 +5,18 @@ import {SHARED_ACCENT_KEY,getSharedAccent,appearanceHandoffURL} from './shared-a
 import {RELEASE_INDEX} from './distribution.js?site=2.0';
 import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseInitialLanguage,openPublicPreferences,text} from './preferences.js';
 
+const websiteHome = 'https://www.abbeedo.com/';
+const platform = installationPlatform();
+const iOS = platform.startsWith('ios-');
 const directEdition = document.documentElement.dataset.transport === 'direct-http';
 const directHTTP = directEdition && location.protocol === 'http:';
-const iPhoneDestination = directEdition ? null : iPhoneBrowserInstallURL();
-const installTarget = iPhoneDestination || (directEdition && !directHTTP ? 'http://'+location.host+'/' : null);
-if (iPhoneDestination) location.replace(iPhoneDestination);
+const deviceAppURL = directEdition && !iOS ? websiteHome+'app' : null;
+const redirectTarget = deviceAppURL || (directEdition ? null : iPhoneBrowserInstallURL());
+const installTarget = redirectTarget || (directEdition && !directHTTP ? 'http://'+location.host+'/' : null);
+if (redirectTarget) location.replace(redirectTarget);
+if (directEdition) {
+  for(const id of ['gate-website-home','app-website-home']) document.getElementById(id).href=websiteHome;
+}
 
 // Apply a saved locale before any labels become visible, including the download page.
 applyClientPreferences();
@@ -19,14 +26,19 @@ const gate = document.getElementById('install-gate');
 const shell = document.getElementById('app-shell');
 const status = document.getElementById('install-status');
 const installButton = document.getElementById('install-button');
-const platform = installationPlatform();
 const nativeDownload = ['android','android-tv','windows'].includes(platform);
-const iPhoneInstallGate = directHTTP && platform.startsWith('ios-');
+const iPhoneInstallGate = directHTTP && iOS;
 let gateAction;
 let pendingInstall=null,starting=false,loadFailed=false,statusWords=null,downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];
 const setStatus=(ar,en)=>{statusWords=[ar,en];status.hidden=false;status.textContent=text(ar,en);};
 function renderGate(){
   const set=(id,ar,en)=>document.getElementById(id).textContent=text(ar,en);
+  if(deviceAppURL){
+    set('install-heading','تطبيق أبوناصر TV','abbeedo TV');
+    set('install-intro','افتح صفحة التطبيق المناسبة لجهازك.','Open the app page for your device.');
+    if(gateAction)gateAction.textContent=text('الدخول للتطبيق','Open app');
+    return;
+  }
   if(installTarget){
     set('install-heading','تثبيت أبوناصر TV على الآيفون','Install abbeedo TV on iPhone');
     set('install-intro','افتح صفحة تثبيت الآيفون في Safari، ثم اختر «مشاركة» و«إضافة إلى الشاشة الرئيسية».','Open the iPhone installation page in Safari, then choose Share and Add to Home Screen.');
@@ -66,9 +78,7 @@ if(!directEdition&&!readPreferences().chosenLanguage&&isAppContext()){
 if(!installTarget&&!iPhoneInstallGate&&!readPreferences().chosenLanguage)await chooseInitialLanguage();
 renderGate();
 function openIfInstalled(){
-  const installed=isAppContext();
-  const canWatchInBrowser=directHTTP&&!iPhoneInstallGate;
-  if(installTarget||(!installed&&!canWatchInBrowser))return false;
+  if(installTarget||!isAppContext())return false;
   if(starting)return true;
   starting=true;gate.hidden=true;shell.hidden=false;shell.inert=true;
   document.documentElement.dataset.launchContext='app';

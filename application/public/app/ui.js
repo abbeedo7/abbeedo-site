@@ -225,7 +225,6 @@ async function boot(){
   for(const option of [...$('source-mode').options])if(!['provider','xtream'].includes(option.value))option.remove();
   for(const id of ['qr-button','subscribe-button','developer-button','watch-button'])$(id).hidden=true;
   $('video').removeAttribute('crossorigin');
-  $('app-website-home').href='https://www.abbeedo.com/';
   $('app-http-notice').hidden=false;
  }
  bindActions();sourceMode();paintIcons();
