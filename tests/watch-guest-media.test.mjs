@@ -216,3 +216,44 @@ test('the short HTTP invitation binds one guest without granting media relay acc
  assert.equal((await request(room,{method:'DELETE',headers:{Authorization:'Bearer '+hostToken}})).status,200);
  assert.equal((await claim(nonces[winner])).status,410);
 });
+
+test('a short-link guest plays an allowed source without an account and loses access when the source or room ends',async()=>{
+ const demo=origin+'/watch-demo.ts',directSite='http://iphone.abbeedo.com';
+ let attempts=0;
+ const {request}=fixture({WATCH_FETCH:async(url)=>{
+  attempts++;
+  return url===demo ? new Response(media,{headers:{'content-type':'video/mp2t'}}) : new Response('Provider denied',{status:459});
+ }});
+ const state={positionMs:0,durationMs:0,playing:true,speed:1,liveOffsetMs:-1};
+ const {id,hostToken,directInviteUrl}=await request(root,{method:'POST',data:{...state,url:demo,title:'Owned live stream',kind:'live'}}).then(reply=>reply.json());
+ const room=root+'/'+id,direct=room+'/direct';
+ const invite=new URLSearchParams(new URL(directInviteUrl).hash.slice(1)).get('invite');
+ const claim=await request(direct,{method:'POST',headers:{Origin:directSite},data:{invite,nonce:'e'.repeat(64)}});
+ assert.equal(claim.status,200);
+ const {token}=await claim.json(),headers={Origin:directSite,'Sec-Fetch-Site':'cross-site'};
+ const poll=r=>request(direct+'?r='+r,{headers:{...headers,Authorization:'Bearer '+token}}).then(reply=>reply.json());
+ const view=await poll(0),link=new URL(view.mediaUrl);
+ assert.equal(view.id,id);
+ assert.equal(link.origin,origin);
+ assert.equal(attempts,0);
+ const path=link.pathname+link.search;
+ assert.equal((await request(path,{headers:{...headers,Origin:'http://other.example'}})).status,403);
+ assert.equal((await request(view.mediaUrl.split('&')[0].slice(origin.length),{headers})).status,403);
+ const response=await request(path,{headers});
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('access-control-allow-origin'),directSite);
+ assert.deepEqual(new Uint8Array(await response.arrayBuffer()),media);
+ assert.equal((await poll(view.mediaRevision)).mediaUrl,null);
+ assert.equal((await request(path,{headers})).status,200);
+ const owner={Authorization:'Bearer '+hostToken};
+ await request(room+'/state',{method:'PUT',headers:owner,data:{...state,media:{url:provider+'.ts',kind:'live',title:'Restricted source'}}});
+ assert.equal((await request(path,{headers})).status,403);
+ const changed=await poll(view.mediaRevision),newLink=new URL(changed.mediaUrl);
+ const refused=await request(newLink.pathname+newLink.search,{headers});
+ assert.equal(refused.status,502);
+ assert.equal(refused.headers.get('access-control-allow-origin'),directSite);
+ assert.equal((await refused.json()).upstreamStatus,459);
+ assert.equal(attempts,3);
+ await request(room,{method:'DELETE',headers:owner});
+ assert.equal((await request(newLink.pathname+newLink.search,{headers})).status,410);
+});

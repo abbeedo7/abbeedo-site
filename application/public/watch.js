@@ -1,10 +1,14 @@
 (() => {
   'use strict';
 
-  // Invitation secrets stay only in memory until a claim succeeds or is denied.
+  const short = document.documentElement.dataset.watchOrigin === 'short';
+  const apiOrigin = short ? 'https://www.abbeedo.com' : window.location.origin;
+  const requestCredentials = short ? 'omit' : 'same-origin';
   const invitation = new URLSearchParams(window.location.hash.slice(1));
   const invitedId = invitation.get('id');
-  let invitationToken = invitation.get('token');
+  let invitationToken = invitation.get(short ? 'invite' : 'token');
+  const validGuestTicket = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{40,1024}$/.test(value);
+  let guestTicket = short ? invitation.get('token') : null;
   let claimNonce = null;
   window.history.replaceState(null, '', window.location.pathname + window.location.search);
   invitation.delete('token');
@@ -26,16 +30,26 @@
   const externalLink = $('external-vlc-link');
   const externalCopy = $('external-copy-link');
   const externalInstall = $('external-install-link');
-  const storageKey = 'abonasser-watch-room';
+  const storageKey = short ? 'abonasser-watch-short-room' : 'abonasser-watch-room';
   const validId = (value) => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
   const validToken = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
   let roomId = validId(invitedId) ? invitedId : null;
-  let savedId = null;
-  try { savedId = sessionStorage.getItem(storageKey); } catch (_) { /* Storage is optional. */ }
-  if (!roomId && !invitedId && !invitationToken && validId(savedId)) roomId = savedId;
+  if (!invitedId && !invitationToken && !guestTicket) {
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (short) {
+        const session = JSON.parse(saved || 'null');
+        if (validId(session?.id) && validGuestTicket(session?.token)) {
+          roomId = session.id;
+          guestTicket = session.token;
+        }
+      } else if (validId(saved)) roomId = saved;
+    } catch (_) { /* In-memory authentication still works. */ }
+  }
+  if (short) video.crossOrigin = 'anonymous';
 
   let snapshot = null;
-  let directAttempted = false;
+  let handoffUrl = null;
   let hls = null;
   let transport = null;
   let playbackEngine = '';
@@ -131,6 +145,10 @@
   function stopSession(title, description, hasError = false) {
     invitationToken = null;
     claimNonce = null;
+    if (short && guestTicket) {
+      guestTicket = null;
+      try { sessionStorage.removeItem(storageKey); } catch (_) { /* Storage is optional. */ }
+    }
     closed = true;
     terminal = true;
     connected = false;
@@ -156,8 +174,10 @@
   function sameOriginMedia(value) {
     if (typeof value !== 'string') return false;
     try {
-      const url = new URL(value, window.location.origin);
-      return url.origin === window.location.origin && url.pathname.startsWith('/api/watch/') && !url.username && !url.password && !url.hash;
+      const url = new URL(value, apiOrigin);
+      const roomPath = '/api/watch/rooms/' + roomId;
+      return url.origin === apiOrigin && [roomPath + '/media', roomPath + '/asset'].includes(url.pathname) &&
+        (!short || url.searchParams.has('e')) && !url.username && !url.password && !url.hash;
     } catch (_) { return false; }
   }
 
@@ -183,8 +203,7 @@
       title: typeof data.title === 'string' && data.title.trim() ? data.title : 'مشاهدة مشتركة',
       kind: data.kind,
       revision: String(data.mediaRevision),
-      mediaUrl: data.mediaUrl,
-      directAvailable: data.directAvailable === true,
+      mediaUrl: new URL(data.mediaUrl, apiOrigin).href,
       mediaType: typeof data.mediaType === 'string' ? data.mediaType.toLowerCase() : '',
       videoCodec: /^(?:video\/(?:avc|hevc|av01|x-vnd\.on2\.(?:vp8|vp9)|mp4v-es|mpeg2))$/.test(data.videoCodec || '') ? data.videoCodec : '',
       audioCodec: /^(?:audio\/(?:mp4a-latm|ac3|eac3(?:-joc)?|opus|vorbis|flac|mpeg|raw))$/.test(data.audioCodec || '') ? data.audioCodec : '',
@@ -351,7 +370,7 @@
   }
 
   function recoverBrowserSession(message) {
-    if (closed || externalMode || !snapshot || !roomId || browserTicketRequest) return false;
+    if (short || closed || externalMode || !snapshot || !roomId || browserTicketRequest) return false;
     const key = snapshot.revision + '\n' + snapshot.mediaUrl;
     if (browserTicketAttempt === key) return false;
     browserTicketAttempt = key;
@@ -426,10 +445,14 @@
         // Providers can advertise MP4 while returning TS, FLV or Matroska. The
         // proxy sniffs a small range; cancel immediately instead of downloading
         // a film merely to discover its container.
-        const response = await fetch(sourceUrl, {method: 'GET', headers: {Range: 'bytes=0-4095'}, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal});
+        const response = await fetch(sourceUrl, {method: 'GET', headers: {Range: 'bytes=0-4095'}, credentials: requestCredentials, cache: 'no-store', redirect: 'error', signal: controller.signal});
         if (closed || generation !== sourceGeneration) { await response.body?.cancel(); return; }
         if (response.status === 410 || response.status === 401 || response.status === 403) {
           await response.body?.cancel();
+          if (short && response.status === 403) {
+            sourceError('تغيّر رابط الفيديو. جارٍ انتظار مزامنة الجلسة.', true, false);
+            return;
+          }
           stopSession('انتهت جلسة المشاهدة', 'أغلق صاحب الدعوة الجلسة أو انتهت صلاحيتها.');
           return;
         }
@@ -474,11 +497,11 @@
           fragLoadingMaxRetry: 2,
           xhrSetup(xhr, url) {
             if (!sameOriginMedia(url)) throw new Error('invalid_media_origin');
-            xhr.withCredentials = true;
+            xhr.withCredentials = !short;
           },
           fetchSetup(context, init) {
             if (!sameOriginMedia(context.url)) throw new Error('invalid_media_origin');
-            return new Request(context.url, {...init, credentials: 'same-origin', redirect: 'error'});
+            return new Request(context.url, {...init, credentials: requestCredentials, redirect: 'error'});
           },
         });
         hls = instance;
@@ -504,8 +527,8 @@
       mse.LoggingControl.enableAll = false;
       transport = mse.createPlayer({type: window.WatchMedia.transportType(mediaType), url: sourceUrl,
         isLive: room.kind === 'live', duration: room.durationMs > 0 ? room.durationMs : undefined,
-        cors: false, withCredentials: true, referrerPolicy: 'no-referrer'}, {
-        enableWorker: false, customLoader: window.WatchMedia.createLoader(mse, sameOriginMedia),
+        cors: short, withCredentials: !short, referrerPolicy: 'no-referrer'}, {
+        enableWorker: false, customLoader: window.WatchMedia.createLoader(mse, sameOriginMedia, short),
         enableStashBuffer: true, stashInitialSize: 128 * 1024, lazyLoadMaxDuration: 30,
         lazyLoadRecoverDuration: 10, autoCleanupSourceBuffer: true,
         autoCleanupMaxBackwardDuration: 30, autoCleanupMinBackwardDuration: 10,
@@ -555,7 +578,8 @@
     const next = normalizeSnapshot(data, roundTripMs, receivedAt);
     snapshot = next;
     connected = true;
-    directButton.hidden = false;
+    const handoff = short ? null : directHandoff(data.directPageUrl);
+    directButton.hidden = !handoff;
     setConnection('connected', 'متصل بالجلسة');
     roomTitle.textContent = next.title;
     document.title = `${next.title} | ابوناصر TV`;
@@ -565,15 +589,15 @@
     kindBadge.textContent = next.kind === 'live' ? '● مباشر' : next.kind === 'episode' ? 'حلقة' : 'فيلم';
     $('speed-label').textContent = `${Number(next.speed.toFixed(2))}×`;
     $('speed-label').hidden = next.kind === 'live';
-    if (next.directAvailable) {
-      if (!directAttempted) {
-        directAttempted = true;
+    if (handoff) {
+      if (!handoffUrl) {
+        handoffUrl = handoff;
         showOverlay('جارٍ فتح المشاهدة', 'لحظات وتفتح صفحة المشاهدة المشتركة.');
-        void openDirect();
+        openDirect();
       }
       return;
     }
-    directAttempted = false;
+    handoffUrl = null;
     if (!sourceBroken) showNotice('');
     if (currentRevision !== next.revision || originalSourceUrl !== next.mediaUrl) loadSource(next);
     else synchronize();
@@ -601,6 +625,21 @@
     return false;
   }
 
+  async function shortSnapshot(options) {
+    const endpoint = apiOrigin + '/api/watch/rooms/' + roomId + '/direct';
+    if (!guestTicket) {
+      if (!claimNonce) claimNonce = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+      const claim = await fetch(endpoint, {...options, method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({invite: invitationToken, nonce: claimNonce})});
+      if (!claim.ok) return claim;
+      const {token} = await claim.json();
+      if (!validGuestTicket(token)) throw new Error('invalid_room');
+      guestTicket = token;
+      invitationToken = claimNonce = null;
+    }
+    return fetch(endpoint + '?r=' + (snapshot?.revision || '0'), {...options, headers: {Authorization: 'Bearer ' + guestTicket}});
+  }
+
   async function requestSnapshot() {
     if (closed || requestController) return;
     const controller = new AbortController();
@@ -608,16 +647,16 @@
     requestTimeout = setTimeout(() => controller.abort(), 15000);
     const sentAt = performance.now();
     try {
-      const options = {credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal};
+      const options = {credentials: requestCredentials, cache: 'no-store', redirect: 'error', signal: controller.signal};
       let endpoint = `/api/watch/rooms/${roomId}/sync`;
-      if (invitationToken !== null) {
+      if (!short && invitationToken !== null) {
         if (claimNonce === null) claimNonce = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join('');
         endpoint = `/api/watch/rooms/${roomId}/claim`;
         options.method = 'POST';
         options.headers = {'Content-Type': 'application/json'};
         options.body = JSON.stringify({token: invitationToken, nonce: claimNonce});
       }
-      const response = await fetch(endpoint, options);
+      const response = await (short ? shortSnapshot(options) : fetch(endpoint, options));
       if (closed) return;
       if (!response.ok) {
         if (handleApiStatus(response.status)) return;
@@ -626,25 +665,31 @@
       const data = await response.json();
       const receivedAt = performance.now();
       if (closed) return;
+      if (short && data.mediaUrl === null && String(data.mediaRevision) === snapshot?.revision) data.mediaUrl = snapshot.mediaUrl;
       applySnapshot(data, receivedAt - sentAt, receivedAt);
       invitationToken = null;
       claimNonce = null;
-      try { sessionStorage.setItem(storageKey, roomId); } catch (_) { /* Cookie authentication works without storage. */ }
+      try {
+        sessionStorage.setItem(storageKey, short ? JSON.stringify({id: roomId, token: guestTicket}) : roomId);
+      } catch (_) { /* The guest stays active in this page. */ }
     } catch (error) {
       if (closed || controller.signal.aborted && document.hidden && snapshot) return;
       if (error && error.message === 'invalid_room') {
         stopSession('تعذّر قراءة جلسة المشاهدة', 'بيانات الجلسة غير مكتملة. اطلب من صاحب الدعوة إنشاء جلسة جديدة.', true);
         return;
       }
-      connected = false;
-      video.pause();
+      if (!short) {
+        connected = false;
+        video.pause();
+      }
       setConnection('error', 'الاتصال منقطع');
       if (!snapshot) {
         showOverlay('تعذّر الاتصال بالجلسة', 'تحقق من اتصالك ثم أعد المحاولة للانضمام إلى الجلسة.', 'retry-connection', 'إعادة المحاولة');
         $('playback-status').textContent = 'تعذّر الاتصال بالجلسة';
         return;
       }
-      showNotice('انقطع الاتصال بالجلسة. توقف التشغيل مؤقتًا وسنحاول الاتصال مجددًا.');
+      showNotice(short ? 'تعذّرت مزامنة الجلسة مؤقتًا. جارٍ إعادة الاتصال…'
+        : 'انقطع الاتصال بالجلسة. توقف التشغيل مؤقتًا وسنحاول الاتصال مجددًا.');
       updatePlaybackStatus();
     } finally {
       if (requestController === controller) {
@@ -684,37 +729,20 @@
     video.muted = !video.muted;
   });
 
-  async function openDirect() {
-    if (closed || !roomId || !snapshot || directButton.disabled) return;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    directButton.disabled = true;
-    directButton.textContent = 'جارٍ تجهيز التشغيل المباشر…';
+  function directHandoff(value) {
+    if (typeof value !== 'string') return null;
     try {
-      const reply = await fetch('/api/watch/rooms/' + roomId + '/direct', {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-        headers: {'Content-Type': 'application/json'}, body: '{}', signal: controller.signal,
-      });
-      if (closed) return;
-      if (reply.status === 400) {
-        showNotice('التشغيل باشتراك الضيف متاح لمحتوى اشتراك ابوناصر.', 'error');
-        return;
-      }
-      if (!reply.ok) throw new Error('direct_unavailable');
-      const {url} = await reply.json();
-      const target = new URL(url);
+      const target = new URL(value);
       const parameters = new URLSearchParams(target.hash.slice(1));
-      if (target.origin !== 'http://iphone.abbeedo.com' || !['/w/', '/watch-direct.html'].includes(target.pathname) ||
-          target.search || target.username || target.password || parameters.size !== 2 || parameters.get('id') !== roomId ||
-          !/^[A-Za-z0-9_-]{40,1024}$/.test(parameters.get('token') || '')) throw new Error('invalid_direct_url');
-      if (!closed) window.location.replace(target.href);
-    } catch (_) {
-      if (!closed) showNotice('تعذّر تجهيز التشغيل المباشر. اضغط «شاهد باشتراكك» لإعادة المحاولة.', 'error');
-    } finally {
-      clearTimeout(timeout);
-      directButton.disabled = false;
-      directButton.textContent = 'شاهد باشتراكك';
-    }
+      if (target.origin === 'http://iphone.abbeedo.com' && target.pathname === '/w/' &&
+          !target.search && !target.username && !target.password && parameters.size === 2 &&
+          parameters.get('id') === roomId && validGuestTicket(parameters.get('token'))) return target.href;
+    } catch (_) { /* The HTTPS player remains available. */ }
+    return null;
+  }
+
+  function openDirect() {
+    if (!closed && handoffUrl) window.location.replace(handoffUrl);
   }
 
   directButton.addEventListener('click', openDirect);
@@ -731,10 +759,10 @@
     externalInstall.href = /iPhone|iPad|iPod/i.test(agent) ? 'https://apps.apple.com/app/vlc-media-player/id650377962'
       : /Android/i.test(agent) ? 'https://play.google.com/store/apps/details?id=org.videolan.vlc' : 'https://www.videolan.org/vlc/';
     try {
-      const mediaUrl = await privateMedia(controller);
+      const mediaUrl = short ? snapshot.mediaUrl : await privateMedia(controller);
       if (closed || snapshot?.revision !== revision) return;
       const url = new URL(mediaUrl);
-      const launch = window.WatchMedia.externalLaunchUrl(url.href, agent);
+      const launch = window.WatchMedia.externalLaunchUrl(url.href, agent, apiOrigin);
       externalMediaUrl = url.href; externalLink.href = launch; externalMode = true;
       externalLink.hidden = false; externalCopy.hidden = false;
       externalStatus.textContent = 'الرابط جاهز. اضغط «فتح VLC»؛ إذا لم يفتح، ثبّت التطبيق أو انسخ الرابط وافتحه فيه. ينتهي الرابط مع الجلسة وقد تحتاج إلى تجهيزه من جديد.';
@@ -838,7 +866,10 @@
   });
 
   async function initialize() {
-    if (!roomId || invitedId && (!validId(invitedId) || !validToken(invitationToken))) {
+    const validInvitation = short
+      ? (guestTicket ? validGuestTicket(guestTicket) && !invitationToken : /^[A-Za-z0-9_-]{40,512}$/.test(invitationToken || ''))
+      : validToken(invitationToken);
+    if (!roomId || (invitedId && (!validId(invitedId) || !validInvitation))) {
       invitationToken = null;
       stopSession('رابط الدعوة غير مكتمل', 'افتح رابط الدعوة كاملًا كما أرسله صاحب الجلسة.', true);
       return;

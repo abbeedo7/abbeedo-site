@@ -18,6 +18,7 @@ const watchDirectSite = 'http://iphone.abbeedo.com';
 const watchDirectPage = watchDirectSite + '/w/';
 const watchDirectProvider = 'http://maglobalxx.xyz:2052';
 const watchDirectCors = {'Access-Control-Allow-Origin':watchDirectSite,'Vary':'Origin'};
+const watchMediaCors = {...watchDirectCors,'Access-Control-Expose-Headers':'Accept-Ranges, Content-Range'};
 const watchDirectKinds = {live:'live',movie:'movie',episode:'series'};
 
 const watchVideoCodecs = new Set(['video/avc','video/hevc','video/av01','video/x-vnd.on2.vp9','video/x-vnd.on2.vp8','video/mp4v-es','video/mpeg2']);
@@ -405,6 +406,21 @@ async function watchBindGuest(env,room,hash,nonceHash,hasCookie) {
 async function watchDirectTicket(env,room,hash) {
   return watchSeal({id:room.id,guestHash:hash,expiresAt:room.expiresAt},env,watchDirectPurpose);
 }
+async function watchDirectHandoff(env,room,guestHash) {
+  return watchDirectPage+'#id='+room.id+'&token='+await watchDirectTicket(env,room,guestHash);
+}
+async function watchGuestSnapshot(env,room,state,guestHash) {
+  const snapshot=watchPublic(room,state);
+  if(room.directAvailable===true)snapshot.directPageUrl=await watchDirectHandoff(env,room,guestHash);
+  return snapshot;
+}
+async function watchIssueMediaLink(env,origin,room,guest) {
+  const {id,expiresAt}=room,issuedAt=Date.now(),revision=room.mediaRevision;
+  const token=await watchSeal({id,guestHash:guest.hash,revision,issuedAt,expiresAt},env,watchExternalPurpose);
+  // A media link stays bound to the current guest and source revision.
+  await watchPut(env,watchExternalKey(id),{hash:await watchHash(token),guestHash:guest.hash,revision,expiresAt});
+  return {mediaUrl:origin+'/api/watch/rooms/'+id+'/media?r='+revision+'&e='+token,expiresAt};
+}
 async function watchDirect(request,env,url,room,state) {
   const origin=request.headers.get('origin');
   if(request.method==='POST'&&origin===watchDirectSite) {
@@ -421,8 +437,7 @@ async function watchDirect(request,env,url,room,state) {
     const guest=await watchGuest(request,env,room.id);
     const input=await watchBody(request,128);watchFields(input,[]);
     if(!await watchDirectItem(room,env))watchFail(400,'DIRECT_SOURCE');
-    const token=await watchDirectTicket(env,room,guest.hash);
-    return watchJson({url:watchDirectPage+'#id='+room.id+'&token='+token});
+    return watchJson({url:await watchDirectHandoff(env,room,guest.hash)});
   }
   if(request.method!=='GET')watchFail(405,'METHOD');
   if(origin!==watchDirectSite)watchFail(403,'GUEST');
@@ -432,6 +447,12 @@ async function watchDirect(request,env,url,room,state) {
   const guest=await watchRead(env,watchGuestKey(room.id));
   if(!ticket||ticket.id!==room.id||ticket.expiresAt!==room.expiresAt||!guest||
      !watchEqual(ticket.guestHash,guest.hash))watchFail(403,'GUEST');
+  if(url.search) {
+    const snapshot=watchPublic(room,state);
+    const mediaUrl=Number(url.searchParams.get('r'))===room.mediaRevision
+      ? null : (await watchIssueMediaLink(env,url.origin,room,guest)).mediaUrl;
+    return watchJson({...snapshot,mediaUrl},200,watchDirectCors);
+  }
   const item=await watchDirectItem(room,env);
   return watchJson({title:room.title,item,state,mediaRevision:room.mediaRevision,serverNow:Date.now()},200,watchDirectCors);
 }
@@ -522,6 +543,10 @@ async function watchDiagnostics(env,origin) {
   return watchJson({probes});
 }
 
+function watchDirectRevision(url) {
+  return url.searchParams.size===1&&/^[0-9]{1,8}$/.test(url.searchParams.get('r')||'');
+}
+
 export async function watchParty(request,env) {
   const url=new URL(request.url),diagnostic=url.pathname==='/api/watch/rooms/diagnostics',match=diagnostic?[]:/^\/api\/watch\/rooms(?:\/([a-f0-9-]+)(?:\/(state|claim|sync|media|asset|external|direct))?)?$/.exec(url.pathname);
   if(diagnostic&&!watchDiagnosticAllowed(request,env,url))return watchJson({error:'المسار غير موجود.'},404);
@@ -529,11 +554,17 @@ export async function watchParty(request,env) {
   if(!env.BUCKET)return watchJson({error:'خدمة المشاهدة غير متاحة الآن.',code:'CONFIG'},503);
   const origin=request.headers.get('origin'),direct=match?.[2]==='direct';
   const directRequest=direct&&origin===watchDirectSite&&['GET','POST'].includes(request.method);
-  const cors=directRequest?watchDirectCors:{};
-  if(direct&&origin===watchDirectSite&&request.method==='OPTIONS'&&
-     ['GET','POST'].includes(request.headers.get('access-control-request-method'))&&!url.search&&watchId(match[1]))
-    return new Response(null,{status:204,headers:{...watchHeaders,...watchDirectCors,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type'}});
-  if(!directRequest&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
+  const mediaPath=['media','asset'].includes(match?.[2])&&url.searchParams.has('e');
+  const shortMedia=mediaPath&&origin===watchDirectSite&&['GET','HEAD'].includes(request.method);
+  const cors=shortMedia?watchMediaCors:directRequest?watchDirectCors:{};
+  if(origin===watchDirectSite&&request.method==='OPTIONS'&&watchId(match[1])) {
+    const method=request.headers.get('access-control-request-method');
+    if(direct&&((method==='GET'&&(!url.search||watchDirectRevision(url)))||(method==='POST'&&!url.search)))
+      return new Response(null,{status:204,headers:{...watchHeaders,...watchDirectCors,'Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type'}});
+    if(mediaPath&&['GET','HEAD'].includes(method))
+      return new Response(null,{status:204,headers:{...watchHeaders,...watchMediaCors,'Access-Control-Allow-Methods':'GET, HEAD','Access-Control-Allow-Headers':'Range'}});
+  }
+  if(!directRequest&&!shortMedia&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
     return watchJson({error:'الطلب غير مسموح.'},403);
   try {
     if(diagnostic)return await watchDiagnostics(env,url.origin);
@@ -548,16 +579,14 @@ export async function watchParty(request,env) {
       const room={id:roomId,directAvailable,title:media.title,kind:media.kind,mediaType:media.mediaType,videoCodec:media.videoCodec,audioCodec:media.audioCodec,mediaRevision:1,createdAt:Date.now(),expiresAt,hostHash:await watchHash(hostToken),inviteHash:await watchHash(inviteToken),sourceHash:await watchHash(media.url),source:await watchSeal({url:media.url,id:roomId,revision:1},env)};
       await watchPut(env,watchStateKey(roomId),state);await watchPut(env,watchRoomKey(roomId),room);
       const result={id:roomId,hostToken,inviteToken,expiresAt,watchUrl:url.origin+'/watch.html#id='+roomId+'&token='+inviteToken};
-      if(directAvailable) {
-        const invite=await watchSeal({id:roomId,expiresAt},env,watchDirectInvitePurpose);
-        result.directInviteUrl=watchDirectPage+'#id='+roomId+'&invite='+invite;
-      }
+      const invite=await watchSeal({id:roomId,expiresAt},env,watchDirectInvitePurpose);
+      result.directInviteUrl=watchDirectPage+'#id='+roomId+'&invite='+invite;
       return watchJson(result,201);
     }
     if(!watchId(id))watchFail(404,'ENDED');
     if(operation==='asset') {if(!url.searchParams.has('t')||url.searchParams.size!==(url.searchParams.has('e')?2:1)||[...url.searchParams.keys()].some(key=>!['t','e'].includes(key)))watchFail(400,'INPUT');}
     else if(operation==='media') {if(url.searchParams.size>2||[...url.searchParams.keys()].some(key=>!['r','e'].includes(key))||url.searchParams.has('r')&&!/^[0-9]{1,8}$/.test(url.searchParams.get('r')||'')||url.searchParams.getAll('e').length>1||url.searchParams.getAll('r').length>1)watchFail(400,'INPUT');}
-    else if(url.search)watchFail(400,'INPUT');
+    else if(url.search&&!(directRequest&&request.method==='GET'&&watchDirectRevision(url)))watchFail(400,'INPUT');
     const {room,state}=await watchLoad(env,id);
     if(operation==='direct')return await watchDirect(request,env,url,room,state);
     if(operation==='claim') {
@@ -571,25 +600,24 @@ export async function watchParty(request,env) {
       const cookie=existingCookie||(input.nonce?await watchClaimCookie(env,id,input.nonce):watchRandom()),hash=await watchHash(cookie);
       // Retrying with the same browser nonce recovers a lost Set-Cookie response.
       await watchBindGuest(env,room,hash,nonceHash,!!existingCookie);
-      return watchJson(watchPublic(room,state),200,{'Set-Cookie':WATCH_COOKIE+'='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+Math.max(1,Math.floor((room.expiresAt-Date.now())/1000))});
+      return watchJson(await watchGuestSnapshot(env,room,state,hash),200,{'Set-Cookie':WATCH_COOKIE+'='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+Math.max(1,Math.floor((room.expiresAt-Date.now())/1000))});
     }
     if(operation==='external') {
       if(request.method!=='POST')watchFail(405,'METHOD');
       if(origin!==url.origin)watchFail(403,'GUEST');
       const input=await watchBody(request,128);watchFields(input,[]);
-      const guest=await watchGuest(request,env,id),issuedAt=Date.now(),expiresAt=room.expiresAt;
-      const token=await watchSeal({id,guestHash:guest.hash,revision:room.mediaRevision,issuedAt,expiresAt},env,watchExternalPurpose);
-      // Only the newest native link remains valid. No IP binding: Safari's
-      // Private Relay and VLC may use different egress addresses on one phone.
-      await watchPut(env,watchExternalKey(id),{hash:await watchHash(token),guestHash:guest.hash,revision:room.mediaRevision,expiresAt});
-      return watchJson({mediaUrl:url.origin+'/api/watch/rooms/'+id+'/media?r='+room.mediaRevision+'&e='+token,expiresAt});
+      return watchJson(await watchIssueMediaLink(env,url.origin,room,await watchGuest(request,env,id)));
     }
     if(operation==='sync'||operation==='media'||operation==='asset') {
       if(!['GET','HEAD'].includes(request.method)||operation==='sync'&&request.method!=='GET')watchFail(405,'METHOD');
       const externalToken=operation!=='sync'&&url.searchParams.has('e')?url.searchParams.get('e'):null;
       const guest=externalToken!==null?await watchExternalGuest(externalToken,env,room):await watchGuest(request,env,id);
-      if(operation==='sync')return watchJson(watchPublic(room,state));
-      return await watchMediaResponse(request,env,url.origin,room,guest,operation==='asset'?url.searchParams.get('t'):null,externalToken);
+      if(operation==='sync')return watchJson(await watchGuestSnapshot(env,room,state,guest.hash));
+      const response=await watchMediaResponse(request,env,url.origin,room,guest,operation==='asset'?url.searchParams.get('t'):null,externalToken);
+      if(!shortMedia)return response;
+      const headers=new Headers(response.headers);
+      for(const [name,value] of Object.entries(cors))headers.set(name,value);
+      return new Response(response.body,{status:response.status,headers});
     }
     await watchHost(request,room);
     if(!operation&&request.method==='GET')return watchJson(watchPublic(room,state));

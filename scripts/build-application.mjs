@@ -44,8 +44,7 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
  const appFiles=await files(frontend),copied=[];
  for(const file of appFiles){
   const relative=path.relative(frontend,file);if(relative==='sw.js')continue;
-  if(directHTTP&&(/^(?:pair|watch)\.(?:html|js)$|^pair\.css$|^watch-media\.js$/.test(relative)))continue;
-  if(!directHTTP&&/^watch-direct\.(?:html|js)$/.test(relative))continue;
+  if(directHTTP&&/^pair\.(?:html|js|css)$/.test(relative))continue;
   const target=relative==='index.html'?appPath.slice(1):relative;
   const destination=path.join(staticDir,target);
   await fs.mkdir(path.dirname(destination),{recursive:true});await fs.copyFile(file,destination);
@@ -64,8 +63,7 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
  for(const file of copied){
   const target=path.join(staticDir,file.slice(1));
   if(file.startsWith('/app/')&&/\.(?:m?js)$/.test(file))await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
-  else if(file==='/watch-direct.js')await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
-  else if(file==='/watch-direct.html'||file==='/watch.html')await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
+  else if(file==='/watch.html')await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
   else if(file===appPath){
    let html=await fs.readFile(target,'utf8');
    if(directHTTP){
@@ -78,7 +76,13 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
  if(directHTTP){
   const watchDir=path.join(staticDir,'w');
   await fs.mkdir(watchDir,{recursive:true});
-  await fs.copyFile(path.join(staticDir,'watch-direct.html'),path.join(watchDir,'index.html'));
+  const watchFile=path.join(staticDir,'watch.html');
+  const watchPage=(await fs.readFile(watchFile,'utf8'))
+    .replace('<html ', '<html data-watch-origin="short" ')
+    .replace("connect-src 'self'; media-src 'self' blob:", "connect-src 'self' https://www.abbeedo.com; media-src https://www.abbeedo.com blob:");
+  await fs.writeFile(watchFile,watchPage);
+  await fs.writeFile(path.join(watchDir,'index.html'),watchPage);
+  await fs.writeFile(path.join(staticDir,'watch-direct.html'),watchPage);
   return {staticDir,appPath,version:metadata.version,revision};
  }
  await fs.mkdir(functionDir,{recursive:true});

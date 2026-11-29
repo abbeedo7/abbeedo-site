@@ -23,15 +23,15 @@
     finally { await reader.cancel().catch(() => {}); }
   }
 
-  function externalLaunchUrl(mediaUrl, userAgent) {
+  function externalLaunchUrl(mediaUrl, userAgent, origin = window.location.origin) {
     const url = new URL(mediaUrl, window.location.origin);
-    if (url.origin !== window.location.origin || !/^\/api\/watch\/rooms\/[a-f0-9-]{36}\/media$/.test(url.pathname) || !url.searchParams.get('e') || url.username || url.password || url.hash) throw new Error('invalid_external_media');
+    if (url.origin !== origin || !/^\/api\/watch\/rooms\/[a-f0-9-]{36}\/media$/.test(url.pathname) || !url.searchParams.get('e') || url.username || url.password || url.hash) throw new Error('invalid_external_media');
     if (/Android/i.test(userAgent || '')) return 'intent://' + url.host + url.pathname + url.search + '#Intent;scheme=' + url.protocol.slice(0, -1) + ';action=android.intent.action.VIEW;package=org.videolan.vlc;type=video/*;end';
     if (/iPhone|iPad|iPod/i.test(userAgent || '')) return 'vlc-x-callback://x-callback-url/stream?url=' + encodeURIComponent(url.href);
     return 'vlc://' + url.href;
   }
 
-  function createLoader(mpegts, allowed) {
+  function createLoader(mpegts, allowed, crossOrigin = false) {
     return class WatchStreamLoader extends mpegts.BaseLoader {
       constructor() { super('watch-same-origin-stream'); this._needStash = true; this.controller = null; this.reader = null; this.timer = null; }
       abort() { if (this.controller) this.controller.abort(); this.controller = null; if (this.reader) this.reader.cancel().catch(() => {}); this.reader = null; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; this._status = mpegts.LoaderStatus.kIdle; }
@@ -49,7 +49,7 @@
           if (this._onError) this._onError(kind, {...details, watchCode: details.code, code, msg: 'Watch media transport failed'});
         };
         arm();
-        fetch(source.url, {method: 'GET', headers, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal}).then(async response => {
+        fetch(source.url, {method: 'GET', headers, credentials: crossOrigin ? 'omit' : 'same-origin', mode: crossOrigin ? 'cors' : 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal}).then(async response => {
           if (this.controller !== controller) { await response.body?.cancel(); return; }
           if (!response.ok || (from > 0 && response.status !== 206)) {
             const details = await errorDetails(response);
