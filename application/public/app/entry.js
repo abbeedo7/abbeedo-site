@@ -1,6 +1,6 @@
 import {configureTVPresentation} from './tv-presentation.js';
 import {startVisualEffects} from './glitch.js?site=2.1';
-import {IPHONE_INSTALL_URL, iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
+import {iPhoneBrowserInstallURL, isAppContext, installationPlatform} from './install-gate.js?site=2.1';
 import {SHARED_ACCENT_KEY,getSharedAccent,appearanceHandoffURL} from './shared-accent.js';
 import {RELEASE_INDEX} from './distribution.js?site=2.0';
 import {applyClientPreferences,readPreferences,migrateVaultPreferences,chooseInitialLanguage,openPublicPreferences,text} from './preferences.js';
@@ -33,7 +33,6 @@ function renderGate(){
     if(gateAction)gateAction.textContent=text('افتح صفحة تثبيت الآيفون','Open the iPhone installation page');
     return;
   }
-  if(gateAction)gateAction.textContent=text('مشاركة','Share');
   set('install-heading',...(loadFailed?['تعذر فتح التطبيق','Could not open the app']:platform==='windows'?['تطبيق ابوناصر TV لويندوز','abbeedo TV for Windows']:platform==='android-tv'?['تطبيق ابوناصر TV لشاشتك','abbeedo TV for your television']:platform==='android'?['تطبيق ابوناصر TV لأندرويد','abbeedo TV for Android']:['أضف التطبيق لبدء المشاهدة','Add the app to start watching']));
   set('install-intro',...(loadFailed?['تحقق من اتصال الإنترنت، ثم أغلق التطبيق وافتحه مرة أخرى.','Check your internet connection, then close and reopen the app.']:platform==='windows'?['أفلامك ومسلسلاتك والبث المباشر من اشتراكك، في تطبيق على الكمبيوتر.','Your subscription movies, series and live channels in a desktop app.']:nativeDownload?['حمّل التطبيق المخصص لأجهزة أندرويد واستمتع بمحتوى اشتراكك.','Download the Android app to enjoy your subscription content.']:['يعمل ابوناصر TV من أيقونته على الشاشة الرئيسية. أضفه أولًا، ثم افتحه من الأيقونة الجديدة.','abbeedo TV opens from its Home Screen icon. Add it first, then open the new icon.']));
   set('install-note',...(platform==='windows'?['استخدم نسخة التثبيت، أو النسخة المحمولة لتشغيل التطبيق دون تثبيت.','Use the installer, or run the single portable EXE without installation.']:platform==='android-tv'?['يدعم Android TV وGoogle TV والتنقل بالريموت. استخدم رابط التحميل نفسه في تطبيق Downloader.','Supports Android TV, Google TV and remote navigation. Use the same link in Downloader.']:platform==='android'?['الملف نفسه يدعم الجوال وأجهزة Android TV وGoogle TV.','The same APK supports phones, Android TV and Google TV.']:['بعد الإضافة، افتح التطبيق من أيقونته لتظهر خيارات الدخول والمشاهدة.','After adding it, open its Home Screen icon to sign in and start watching.']));
@@ -87,7 +86,7 @@ function openIfInstalled(){
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();if(nativeDownload||installTarget)return;pendingInstall=event;if(!starting)installButton.hidden=false;});
 window.addEventListener('appinstalled',()=>{if(nativeDownload)return;pendingInstall=null;installButton.hidden=true;setStatus('تمت الإضافة. افتح «ابوناصر TV» من أيقونته على الشاشة الرئيسية.','Added. Open abbeedo TV from its Home Screen icon.');});
 installButton.addEventListener('click',async()=>{if(!pendingInstall)return;const prompt=pendingInstall;pendingInstall=null;installButton.disabled=true;try{await prompt.prompt();const choice=await prompt.userChoice;if(choice?.outcome==='accepted')setStatus('بعد اكتمال الإضافة، افتح التطبيق من أيقونته على الشاشة الرئيسية.','Once added, open the app from its Home Screen icon.');}catch{setStatus('افتح قائمة المتصفح واختر «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق».','Open the browser menu and choose Add to Home Screen or Install app.');}finally{installButton.disabled=false;installButton.hidden=!pendingInstall;}});
-async function copyLink(address,container=document.body){
+async function copyLink(address){
   try{
     if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(address);return true;}
   }catch{}
@@ -96,7 +95,7 @@ async function copyLink(address,container=document.body){
   input.value=address;
   input.readOnly=true;
   input.style.cssText='position:fixed;top:0;left:0;opacity:0';
-  container.append(input);
+  document.body.append(input);
   input.select();
   try{return document.execCommand('copy');}catch{return false;}
   finally{input.remove();previous?.focus({preventScroll:true});}
@@ -106,37 +105,6 @@ document.getElementById('copy-install-link').addEventListener('click',async()=>{
   const copied=await copyLink(appearanceHandoffURL(appURL));
   setStatus(...(copied?['تم نسخ الرابط. افتحه في Safari ثم أضفه إلى الشاشة الرئيسية.','Link copied. Open it in Safari, then add it to your Home Screen.']:['تعذر نسخ الرابط. انسخه من شريط العنوان وافتحه في Safari.','Could not copy. Copy it from the address bar and open it in Safari.']));
 });
-function bindIPhoneShare(opener){
-  const menu=document.getElementById('iphone-share-menu');
-  const close=document.getElementById('iphone-share-close');
-  const email=document.getElementById('iphone-share-email');
-  const copy=document.getElementById('iphone-share-copy');
-  const feedback=document.getElementById('iphone-share-feedback');
-  const manual=document.getElementById('iphone-share-url');
-  const encodedURL=encodeURIComponent(IPHONE_INSTALL_URL);
-  manual.value=IPHONE_INSTALL_URL;
-  document.getElementById('iphone-share-whatsapp').href='https://wa.me/?text='+encodedURL;
-  opener.setAttribute('aria-haspopup','dialog');
-  opener.setAttribute('aria-controls',menu.id);
-  opener.onclick=()=>{
-    document.getElementById('iphone-share-title').textContent=text('مشاركة رابط أبوناصر','Share the abbeedo link');
-    close.textContent=text('إغلاق','Close');
-    email.textContent=text('البريد الإلكتروني','Email');
-    copy.textContent=text('نسخ الرابط','Copy link');
-    email.href='mailto:?subject='+encodeURIComponent(text('أبوناصر TV','abbeedo TV'))+'&body='+encodedURL;
-    manual.setAttribute('aria-label',text('رابط أبوناصر','abbeedo link'));
-    manual.hidden=feedback.hidden=true;
-    menu.showModal();
-  };
-  close.onclick=()=>menu.close();
-  copy.onclick=async()=>{
-    const copied=await copyLink(IPHONE_INSTALL_URL,menu);
-    feedback.textContent=copied?text('تم نسخ الرابط.','Link copied.'):text('انسخ الرابط الظاهر أدناه.','Copy the link below.');
-    feedback.hidden=false;
-    manual.hidden=copied;
-    if(!copied){manual.focus();manual.select();}
-  };
-}
 async function refreshWindowsDownloads(){const notice=document.getElementById('download-status'),retry=document.getElementById('retry-download-check');retry.hidden=true;downloadWords=['جارٍ التحقق من توفر نسخة ويندوز…','Checking Windows download availability…'];notice.textContent=text(...downloadWords);try{const response=await fetch(RELEASE_INDEX,{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Unavailable');const release=await response.json();let available=false;for(const [key,id]of [['setup','windows-download'],['portable','windows-portable']]){const ready=release.windows?.[key]?.available===true;document.getElementById(id).setAttribute('aria-disabled',String(!ready));if(key==='setup')available=ready;}downloadWords=available?['نسخة ويندوز جاهزة للتحميل.','Windows download is ready.']:['التحميل غير متاح مؤقتًا. أعد المحاولة بعد قليل.','Downloads are temporarily unavailable. Please try again shortly.'];retry.hidden=available;}catch{downloadWords=['تعذر التحقق من رابط التحميل. تحقق من الاتصال ثم أعد المحاولة.','Could not check downloads. Check your connection and retry.'];retry.hidden=false;}notice.textContent=text(...downloadWords);}
 for(const id of ['windows-download','windows-portable'])document.getElementById(id).addEventListener('click',event=>{if(event.currentTarget.getAttribute('aria-disabled')==='true')event.preventDefault();});
 document.getElementById('retry-download-check').addEventListener('click',refreshWindowsDownloads);
@@ -147,12 +115,6 @@ if(!openIfInstalled()){
     gateAction=document.createElement('a');
     gateAction.className='download-primary';
     gateAction.href=installTarget;
-  }else if(iPhoneInstallGate){
-    gateAction=document.createElement('button');
-    gateAction.type='button';
-    gateAction.id='iphone-share';
-    gateAction.className='primary';
-    bindIPhoneShare(gateAction);
   }else if(platform==='windows')refreshWindowsDownloads();
   if(gateAction){
     gate.querySelector('.install-buttons').append(gateAction);
