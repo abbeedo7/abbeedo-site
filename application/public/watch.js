@@ -71,6 +71,7 @@
   let requestController = null;
   let requestTimeout = null;
   let pollTimer = null;
+  let trialTimer = null;
   let started = false;
   let connected = false;
   let closed = false;
@@ -143,6 +144,7 @@
   }
 
   function stopSession(title, description, hasError = false) {
+    clearTimeout(trialTimer);
     invitationToken = null;
     claimNonce = null;
     if (short && guestTicket) {
@@ -214,6 +216,7 @@
       liveOffsetMs: finiteNumber(data.state.liveOffsetMs, -1),
       ageMs: Math.max(0, now - updated) + Math.max(0, roundTripMs) / 2,
       receivedAt,
+      trialEndsAt: finiteNumber(data.trialEndsAt, 0),
     };
   }
 
@@ -577,6 +580,12 @@
   function applySnapshot(data, roundTripMs, receivedAt) {
     const next = normalizeSnapshot(data, roundTripMs, receivedAt);
     snapshot = next;
+    if (next.trialEndsAt) {
+      $('guest-badge').textContent = 'دعوة تجربة';
+      clearTimeout(trialTimer);
+      const remaining = next.trialEndsAt - timestamp(data.serverNow) - Math.max(0, roundTripMs) / 2;
+      trialTimer = setTimeout(() => stopSession('انتهت تجربة المشاهدة', 'اطلب دعوة جديدة من صاحب التجربة.'), Math.max(0, remaining));
+    }
     connected = true;
     const handoff = short ? null : directHandoff(data.directPageUrl);
     directButton.hidden = !handoff;
@@ -611,7 +620,8 @@
       return true;
     }
     if (status === 410 || status === 404) {
-      stopSession('انتهت جلسة المشاهدة', 'أغلق صاحب الدعوة الجلسة أو انتهت صلاحيتها. اطلب دعوة جديدة للانضمام.');
+      stopSession(snapshot?.trialEndsAt ? 'انتهت تجربة المشاهدة' : 'انتهت جلسة المشاهدة',
+        'أغلق صاحب الدعوة الجلسة أو انتهت صلاحيتها. اطلب دعوة جديدة للانضمام.');
       return true;
     }
     if (status === 401 || status === 403) {
@@ -848,6 +858,7 @@
     if (closed) return;
     closed = true;
     connected = false;
+    clearTimeout(trialTimer);
     clearPoll();
     abortRequest();
     destroySource();

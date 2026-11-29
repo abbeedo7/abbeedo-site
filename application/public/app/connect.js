@@ -64,7 +64,7 @@ class Transport{
    if(response.body?.getReader){const reader=response.body.getReader(),chunks=[];let size=0;try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>131072)throw new ConnectError('SIZE');chunks.push(part.value);}bytes=new Uint8Array(size);let at=0;for(const part of chunks){bytes.set(part,at);at+=part.byteLength;}}finally{await reader.cancel().catch(()=>{});}}
    else{bytes=new Uint8Array(await response.arrayBuffer());if(bytes.length>131072)throw new ConnectError('SIZE');}
    let data;try{data=bytes.length?JSON.parse(decoder.decode(bytes)):{};}catch{throw new ConnectError('PROTOCOL',response.status);}
-   if(!response.ok){const code=Object.hasOwn(messages,data.code)?data.code:response.status===429?'RATE':response.status===403?'PAIR_AUTH':response.status===404?'PAIR_EXPIRED':response.status>=500?'UNAVAILABLE':'INPUT';throw new ConnectError(code,response.status);}
+   if(!response.ok){const code=Object.hasOwn(messages,data.code)?data.code:response.status===429?'RATE':response.status===403?'PAIR_AUTH':response.status===404?'PAIR_EXPIRED':response.status>=500?'UNAVAILABLE':'INPUT';const error=new ConnectError(code,response.status);if(Number.isInteger(data.upstreamStatus)&&data.upstreamStatus>=400&&data.upstreamStatus<=599)error.upstreamStatus=data.upstreamStatus;throw error;}
    if(!data||typeof data!=='object'||Array.isArray(data))throw new ConnectError('PROTOCOL');return data;
   }catch(error){if(error instanceof ConnectError)throw error;if(timedOut)throw new ConnectError('TIMEOUT');if(c.signal.aborted)throw new ConnectError('ABORTED');throw new ConnectError('NETWORK');}
   finally{this.unschedule(timer);this.controllers.delete(c);}
@@ -129,11 +129,12 @@ export class WatchHost extends Transport{
  #session=null;#media=null;#creating=false;#updating=null;#pending=null;#sample=null;#onError=null;#failures=0;
  get active(){return !!this.#session&&this.#session.expiresAt>this.now();}
  get joinURL(){return this.#session?.joinURL||'';}
+ get isTrial(){return this.#session?.trial===true;}
  get expiresAt(){return this.#session?.expiresAt||0;}
- async create(item,resolved,{snapshot={}}={}){
+ async create(item,resolved,{snapshot={},trial=false}={}){
   if(this.#creating)throw new ConnectError('BUSY');this.#creating=true;
-  try{await this.close();const media=watchMedia(item,resolved,this.origin),epoch=++this.epoch;const data=await this.request(WATCH_ROOT,'POST',null,{...media,...watchState(snapshot,media.kind)});const valid=ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken)&&ROOM_TOKEN.test(data.inviteToken)&&data.hostToken!==data.inviteToken&&Number.isFinite(data.expiresAt)&&data.expiresAt>this.now();
-   if(!valid||data.watchUrl!==this.origin+'/watch.html#id='+data.id+'&token='+data.inviteToken){if(ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken))await this.request(WATCH_ROOT+'/'+data.id,'DELETE',data.hostToken,undefined,{independent:true}).catch(()=>{});throw new ConnectError('PROTOCOL');}const session={id:data.id,hostToken:data.hostToken,joinURL:watchJoinURL(data),expiresAt:Math.min(data.expiresAt,this.now()+14400000)};
+  try{await this.close();const media=watchMedia(item,resolved,this.origin),epoch=++this.epoch;const data=await this.request(WATCH_ROOT,'POST',null,{...media,...watchState(snapshot,media.kind),...(trial?{trial:true}:{})});const valid=ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken)&&ROOM_TOKEN.test(data.inviteToken)&&data.hostToken!==data.inviteToken&&Number.isFinite(data.expiresAt)&&data.expiresAt>this.now();
+   if(!valid||data.watchUrl!==this.origin+'/watch.html#id='+data.id+'&token='+data.inviteToken){if(ROOM_ID.test(data.id)&&ROOM_TOKEN.test(data.hostToken))await this.request(WATCH_ROOT+'/'+data.id,'DELETE',data.hostToken,undefined,{independent:true}).catch(()=>{});throw new ConnectError('PROTOCOL');}const session={id:data.id,hostToken:data.hostToken,trial,joinURL:watchJoinURL(data),expiresAt:Math.min(data.expiresAt,this.now()+14400000)};
    if(epoch!==this.epoch){await this.request(WATCH_ROOT+'/'+session.id,'DELETE',session.hostToken,undefined,{independent:true}).catch(()=>{});throw new ConnectError('CLOSED');}
    this.#session=session;this.#media=media;this.#failures=0;return {id:session.id,joinURL:session.joinURL,watchUrl:session.joinURL,expiresAt:session.expiresAt};
   }finally{this.#creating=false;}
@@ -146,5 +147,12 @@ export class WatchHost extends Transport{
  startHeartbeat(sample,{onError}={}){if(typeof sample!=='function')throw new ConnectError('INPUT');this.#sample=sample;this.#onError=onError;this.clearTimer();if(this.active&&!this.paused)void this.#pulse();return()=>{this.#sample=null;this.clearTimer();};}
  async #pulse(){if(!this.#sample||this.paused)return;if(!this.active){this.#onError?.(new ConnectError('ENDED'));await this.close();return;}const epoch=this.epoch;try{const sampled=await this.#sample();if(sampled?.item)await this.update(sampled.snapshot||sampled,sampled.item,sampled.resolved);else await this.update(sampled||{});}catch(error){if(error.code!=='ABORTED'&&epoch===this.epoch)this.#onError?.(error);}finally{if(epoch===this.epoch&&this.#sample&&this.active&&!this.paused)this.timer=this.schedule(()=>{this.timer=null;void this.#pulse();},2000);}}
  resume(){super.resume();if(this.#sample&&this.active)void this.#pulse();else if(this.#session&&!this.active)void this.close();}
- async close(){++this.epoch;this.clearTimer();this.abort();const session=this.#session;this.#session=null;this.#media=null;this.#sample=null;this.#pending=null;this.#failures=0;if(session)await this.request(WATCH_ROOT+'/'+session.id,'DELETE',session.hostToken,undefined,{independent:true}).catch(()=>{});}
+ async end(){
+  const session=this.#session;
+  if(!session)return;
+  try{await this.request(WATCH_ROOT+'/'+session.id,'DELETE',session.hostToken,undefined,{independent:true});}
+  catch(error){if(![404,410].includes(error.status))throw error;}
+  if(this.#session===session)await this.close({notify:false});
+ }
+ async close({notify=true}={}){++this.epoch;this.clearTimer();this.abort();const session=this.#session;this.#session=null;this.#media=null;this.#sample=null;this.#pending=null;this.#failures=0;if(notify&&session)await this.request(WATCH_ROOT+'/'+session.id,'DELETE',session.hostToken,undefined,{independent:true}).catch(()=>{});}
 }

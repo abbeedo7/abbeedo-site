@@ -257,3 +257,67 @@ test('a short-link guest plays an allowed source without an account and loses ac
  await request(room,{method:'DELETE',headers:owner});
  assert.equal((await request(newLink.pathname+newLink.search,{headers})).status,410);
 });
+
+test('a customer trial verifies its source and expires three minutes after the first guest joins',async t=>{
+ let now=Date.now(),attempts=0;
+ t.mock.method(Date,'now',()=>now);
+ const directSite='http://iphone.abbeedo.com',demo=origin+'/watch-demo.ts';
+ const {request}=fixture({WATCH_FETCH:async(url)=>{
+  attempts++;
+  return url===demo ? new Response(media,{headers:{'content-type':'video/mp2t'}}) : new Response('Denied',{status:459});
+ }});
+ const hostOrigin={Origin:directSite,'Sec-Fetch-Site':'cross-site'};
+ const state={positionMs:0,durationMs:0,playing:true,speed:1,liveOffsetMs:-1};
+ const create=url=>request(root,{method:'POST',headers:hostOrigin,data:{...state,url,title:'Trial clip',kind:'live',trial:true}});
+ const denied=await create(provider+'.ts');
+ assert.equal(denied.status,502);
+ assert.equal((await denied.json()).upstreamStatus,459);
+ assert.equal(attempts,1);
+ const created=await create(demo);
+ assert.equal(created.status,201);
+ assert.equal(created.headers.get('access-control-allow-origin'),directSite);
+ assert.equal(attempts,2);
+ const {id,hostToken,directInviteUrl}=await created.json(),path=root+'/'+id;
+ const host={...hostOrigin,Authorization:'Bearer '+hostToken};
+ const heartbeat=()=>request(path+'/state',{method:'PUT',headers:host,data:state});
+ const invite=new URLSearchParams(new URL(directInviteUrl).hash.slice(1)).get('invite');
+ const previous=now;
+ now+=90000;
+ assert.equal((await heartbeat()).status,200);
+ const claim=nonce=>request(path+'/direct',{method:'POST',headers:hostOrigin,data:{invite,nonce}});
+ const nonce='f'.repeat(64);
+ const admitted=await claim(nonce);
+ assert.equal(admitted.status,200);
+ const {token}=await admitted.json(),auth={...hostOrigin,Authorization:'Bearer '+token};
+ const snapshot=()=>request(path+'/direct?r=0',{headers:auth});
+ const first=await snapshot().then(reply=>reply.json());
+ assert.equal(first.trialEndsAt,previous+90000+180000);
+ const mediaPath=new URL(first.mediaUrl);
+ assert.equal((await request(mediaPath.pathname+mediaPath.search,{headers:hostOrigin})).status,200);
+ now+=90000;
+ assert.equal((await heartbeat()).status,200);
+ assert.equal((await claim(nonce)).status,200);
+ assert.equal((await snapshot().then(reply=>reply.json())).trialEndsAt,first.trialEndsAt);
+ now+=90000;
+ assert.equal((await heartbeat()).status,410);
+ assert.equal((await snapshot()).status,410);
+ assert.equal((await request(mediaPath.pathname+mediaPath.search,{headers:hostOrigin})).status,410);
+ assert.equal((await claim('a'.repeat(64))).status,410);
+});
+
+test('a trial host can end playback early and a second device cannot use the invitation',async()=>{
+ const directSite='http://iphone.abbeedo.com',headers={Origin:directSite},demo=origin+'/watch-demo.ts';
+ const {request}=fixture({WATCH_FETCH:async()=>new Response(media,{headers:{'content-type':'video/mp2t'}})});
+ const input={url:demo,title:'Trial clip',kind:'live',positionMs:0,durationMs:0,playing:true,speed:1,liveOffsetMs:-1};
+ assert.equal((await request(root,{method:'POST',headers,data:input})).status,403);
+ const normal=await request(root,{method:'POST',data:input}).then(r=>r.json());
+ assert.equal((await request(root+'/'+normal.id,{method:'DELETE',headers:{...headers,Authorization:'Bearer '+normal.hostToken}})).status,403);
+ const trial=await request(root,{method:'POST',data:{...input,trial:true},headers}).then(r=>r.json());
+ const path=root+'/'+trial.id,invite=new URLSearchParams(new URL(trial.directInviteUrl).hash.slice(1)).get('invite');
+ const claim=nonce=>request(path+'/direct',{method:'POST',headers,data:{invite,nonce}});
+ assert.equal((await claim('a'.repeat(64))).status,200);
+ assert.equal((await claim('b'.repeat(64))).status,409);
+ assert.equal((await request(path,{method:'DELETE',headers})).status,403);
+ assert.equal((await request(path,{method:'DELETE',headers:{...headers,Authorization:'Bearer '+trial.hostToken}})).status,200);
+ assert.equal((await claim('a'.repeat(64))).status,410);
+});

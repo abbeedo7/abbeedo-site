@@ -3,6 +3,8 @@ import {watchSniffMediaType} from './media-sniff.mjs';
 // One invited browser, with provider URLs encrypted at rest and behind guest authentication.
 const WATCH_TTL = 4 * 60 * 60 * 1000;
 const WATCH_HEARTBEAT = 120000;
+const WATCH_TRIAL_DURATION = 3 * 60 * 1000;
+const WATCH_TRIAL_JOIN_WINDOW = 15 * 60 * 1000;
 const WATCH_COOKIE = '__Host-abunasser_watch';
 const watchHeaders = {'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const watchEncoder = new TextEncoder(), watchDecoder = new TextDecoder('utf-8', {fatal:true});
@@ -171,13 +173,26 @@ function watchPlayback(input) {
 async function watchRead(env,key) { const object=await env.BUCKET.get(key);if(!object)return null;try{return await object.json();}catch{watchFail(503,'STORAGE');} }
 async function watchPut(env,key,value,extra={}) { return env.BUCKET.put(key,JSON.stringify(value),{httpMetadata:{contentType:'application/json'},...extra}); }
 async function watchRemove(env,id) { await env.BUCKET.delete(watchRoomKey(id));await Promise.all([env.BUCKET.delete(watchStateKey(id)),env.BUCKET.delete(watchGuestKey(id)),env.BUCKET.delete(watchExternalKey(id))]); }
+async function watchEnd(env,room) {
+  await watchPut(env,watchClosedKey(room.id),{expiresAt:room.expiresAt+WATCH_HEARTBEAT});
+  await watchRemove(env,room.id);
+}
 async function watchLoad(env,id) {
   // Deleting a session must remain final even if an in-flight state update
   // completes after the delete. This tombstone outlives that room's expiry.
   if(await watchRead(env,watchClosedKey(id)))watchFail(410,'ENDED');
   const room=await watchRead(env,watchRoomKey(id));if(!room)watchFail(410,'ENDED');
   const state=await watchRead(env,watchStateKey(id));
-  if(room.expiresAt<=Date.now()||!state||state.updatedAt+WATCH_HEARTBEAT<=Date.now()){await watchRemove(env,id);watchFail(410,'ENDED');}
+  if(room.expiresAt<=Date.now()||!state||state.updatedAt+WATCH_HEARTBEAT<=Date.now()){
+    if(room.trial===true)await watchEnd(env,room);
+    else await watchRemove(env,id);
+    watchFail(410,'ENDED');
+  }
+  if(room.trial===true) {
+    const guest=await watchRead(env,watchGuestKey(id));
+    const deadline=guest?.trialEndsAt??room.createdAt+WATCH_TRIAL_JOIN_WINDOW;
+    if(deadline<=Date.now()){await watchEnd(env,room);watchFail(410,'ENDED');}
+  }
   return {room,state};
 }
 function watchPublic(room,state) { return {id:room.id,title:room.title,kind:room.kind,mediaType:room.mediaType||null,videoCodec:room.videoCodec||null,audioCodec:room.audioCodec||null,mediaRevision:room.mediaRevision,expiresAt:room.expiresAt,directAvailable:room.directAvailable===true,mediaUrl:'/api/watch/rooms/'+room.id+'/media?r='+room.mediaRevision,state,serverNow:Date.now()}; }
@@ -398,10 +413,15 @@ async function watchBindGuest(env,room,hash,nonceHash,hasCookie) {
   const key=watchGuestKey(room.id);
   const matches=guest=>guest&&watchEqual(guest.hash,hash)&&(hasCookie||!nonceHash||watchEqual(guest.nonceHash,nonceHash));
   const existing=await watchRead(env,key);
-  if(existing){if(!matches(existing))watchFail(409,'CLAIMED');return;}
+  if(existing){if(!matches(existing))watchFail(409,'CLAIMED');return existing;}
+  const guest={hash,...(!hasCookie&&nonceHash?{nonceHash}:{}),expiresAt:room.expiresAt};
+  if(room.trial===true)guest.trialEndsAt=Math.min(room.expiresAt,Date.now()+WATCH_TRIAL_DURATION);
   // The conditional write keeps one guest across both invitation paths.
-  const created=await watchPut(env,key,{hash,...(!hasCookie&&nonceHash?{nonceHash}:{}),expiresAt:room.expiresAt},{onlyIf:{etagDoesNotMatch:'*'}});
-  if(!created&&!matches(await watchRead(env,key)))watchFail(409,'CLAIMED');
+  const created=await watchPut(env,key,guest,{onlyIf:{etagDoesNotMatch:'*'}});
+  if(created)return guest;
+  const winner=await watchRead(env,key);
+  if(!matches(winner))watchFail(409,'CLAIMED');
+  return winner;
 }
 async function watchDirectTicket(env,room,hash) {
   return watchSeal({id:room.id,guestHash:hash,expiresAt:room.expiresAt},env,watchDirectPurpose);
@@ -409,9 +429,10 @@ async function watchDirectTicket(env,room,hash) {
 async function watchDirectHandoff(env,room,guestHash) {
   return watchDirectPage+'#id='+room.id+'&token='+await watchDirectTicket(env,room,guestHash);
 }
-async function watchGuestSnapshot(env,room,state,guestHash) {
+async function watchGuestSnapshot(env,room,state,guest) {
   const snapshot=watchPublic(room,state);
-  if(room.directAvailable===true)snapshot.directPageUrl=await watchDirectHandoff(env,room,guestHash);
+  if(guest.trialEndsAt)snapshot.trialEndsAt=guest.trialEndsAt;
+  if(room.directAvailable===true)snapshot.directPageUrl=await watchDirectHandoff(env,room,guest.hash);
   return snapshot;
 }
 async function watchIssueMediaLink(env,origin,room,guest) {
@@ -451,7 +472,7 @@ async function watchDirect(request,env,url,room,state) {
     const snapshot=watchPublic(room,state);
     const mediaUrl=Number(url.searchParams.get('r'))===room.mediaRevision
       ? null : (await watchIssueMediaLink(env,url.origin,room,guest)).mediaUrl;
-    return watchJson({...snapshot,mediaUrl},200,watchDirectCors);
+    return watchJson({...snapshot,mediaUrl,...(guest.trialEndsAt?{trialEndsAt:guest.trialEndsAt}:{})},200,watchDirectCors);
   }
   const item=await watchDirectItem(room,env);
   return watchJson({title:room.title,item,state,mediaRevision:room.mediaRevision,serverNow:Date.now()},200,watchDirectCors);
@@ -504,6 +525,13 @@ async function watchMediaResponse(request,env,origin,room,guest,assetToken,exter
   if(request.method==='HEAD'){await response.body?.cancel();return new Response(null,{status:response.status,headers:output});}
   return new Response(watchRevocableBody(response,env,room.id,guest.hash,room.mediaRevision,guest.externalHash,guest.externalExpiresAt),{status:response.status,headers:output});
 }
+async function watchCheckTrialSource(request,env,origin,room) {
+  const signal=AbortSignal.any([request.signal,AbortSignal.timeout(6500)]);
+  const probe=new Request(request.url,{headers:{Range:'bytes=0-4095'},signal});
+  const response=await watchMediaResponse(probe,env,origin,room,{hash:''},null,null);
+  await response.body?.cancel();
+  if(!response.ok)watchFail(502,'MEDIA');
+}
 function watchDiagnosticAllowed(request,env,url) {
   const key=env.WATCH_DIAGNOSTIC_KEY,until=env.WATCH_DIAGNOSTIC_UNTIL,now=Date.now();
   if(request.method!=='GET'||url.search||typeof key!=='string'||!/^[a-f0-9]{64}$/i.test(key)||typeof until!=='string'||!/^[0-9]{1,16}$/.test(until))return false;
@@ -543,6 +571,11 @@ async function watchDiagnostics(env,origin) {
   return watchJson({probes});
 }
 
+function watchTrialHostMethod(id,operation,method) {
+  if(!id)return method==='POST';
+  return watchId(id)&&(operation==='state'&&method==='PUT'||!operation&&method==='DELETE');
+}
+
 function watchDirectRevision(url) {
   return url.searchParams.size===1&&/^[0-9]{1,8}$/.test(url.searchParams.get('r')||'');
 }
@@ -556,7 +589,11 @@ export async function watchParty(request,env) {
   const directRequest=direct&&origin===watchDirectSite&&['GET','POST'].includes(request.method);
   const mediaPath=['media','asset'].includes(match?.[2])&&url.searchParams.has('e');
   const shortMedia=mediaPath&&origin===watchDirectSite&&['GET','HEAD'].includes(request.method);
-  const cors=shortMedia?watchMediaCors:directRequest?watchDirectCors:{};
+  const shortHost=origin===watchDirectSite&&watchTrialHostMethod(match[1],match[2],request.method);
+  const cors=shortMedia?watchMediaCors:directRequest||shortHost?watchDirectCors:{};
+  if(origin===watchDirectSite&&request.method==='OPTIONS'&&!url.search&&
+     watchTrialHostMethod(match[1],match[2],request.headers.get('access-control-request-method')))
+    return new Response(null,{status:204,headers:{...watchHeaders,...watchDirectCors,'Access-Control-Allow-Methods':'POST, PUT, DELETE','Access-Control-Allow-Headers':'Authorization, Content-Type'}});
   if(origin===watchDirectSite&&request.method==='OPTIONS'&&watchId(match[1])) {
     const method=request.headers.get('access-control-request-method');
     if(direct&&((method==='GET'&&(!url.search||watchDirectRevision(url)))||(method==='POST'&&!url.search)))
@@ -564,30 +601,39 @@ export async function watchParty(request,env) {
     if(mediaPath&&['GET','HEAD'].includes(method))
       return new Response(null,{status:204,headers:{...watchHeaders,...watchMediaCors,'Access-Control-Allow-Methods':'GET, HEAD','Access-Control-Allow-Headers':'Range'}});
   }
-  if(!directRequest&&!shortMedia&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
+  if(!directRequest&&!shortMedia&&!shortHost&&(origin&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
     return watchJson({error:'الطلب غير مسموح.'},403);
   try {
     if(diagnostic)return await watchDiagnostics(env,url.origin);
     const id=match[1],operation=match[2];
     if(!id) {
       if(request.method!=='POST')watchFail(405,'METHOD');if(url.search)watchFail(400,'INPUT');
-      const input=await watchBody(request);watchFields(input,['url','title','kind','videoCodec','audioCodec','positionMs','durationMs','playing','speed','liveOffsetMs']);
+      const input=await watchBody(request);watchFields(input,['url','title','kind','videoCodec','audioCodec','positionMs','durationMs','playing','speed','liveOffsetMs','trial']);
+      if(input.trial!==undefined&&typeof input.trial!=='boolean')watchFail(400,'INPUT');
+      if(shortHost&&input.trial!==true)watchFail(403,'HOST');
       const media=watchMedia({url:input.url,title:input.title,kind:input.kind,videoCodec:input.videoCodec,audioCodec:input.audioCodec},env,url.origin),state=watchPlayback(input);
       await watchCryptoKey(env);await watchCreationLimit(request,env);
       const roomId=crypto.randomUUID(),hostToken=watchRandom(),inviteToken=watchRandom(),expiresAt=Date.now()+WATCH_TTL;
       const directAvailable=!!watchDirectSource(media.url,media.kind);
       const room={id:roomId,directAvailable,title:media.title,kind:media.kind,mediaType:media.mediaType,videoCodec:media.videoCodec,audioCodec:media.audioCodec,mediaRevision:1,createdAt:Date.now(),expiresAt,hostHash:await watchHash(hostToken),inviteHash:await watchHash(inviteToken),sourceHash:await watchHash(media.url),source:await watchSeal({url:media.url,id:roomId,revision:1},env)};
+      if(input.trial===true){
+        await watchCheckTrialSource(request,env,url.origin,room);
+        room.trial=true;
+        room.createdAt=Date.now();
+        state.updatedAt=room.createdAt;
+      }
       await watchPut(env,watchStateKey(roomId),state);await watchPut(env,watchRoomKey(roomId),room);
       const result={id:roomId,hostToken,inviteToken,expiresAt,watchUrl:url.origin+'/watch.html#id='+roomId+'&token='+inviteToken};
       const invite=await watchSeal({id:roomId,expiresAt},env,watchDirectInvitePurpose);
       result.directInviteUrl=watchDirectPage+'#id='+roomId+'&invite='+invite;
-      return watchJson(result,201);
+      return watchJson(result,201,cors);
     }
     if(!watchId(id))watchFail(404,'ENDED');
     if(operation==='asset') {if(!url.searchParams.has('t')||url.searchParams.size!==(url.searchParams.has('e')?2:1)||[...url.searchParams.keys()].some(key=>!['t','e'].includes(key)))watchFail(400,'INPUT');}
     else if(operation==='media') {if(url.searchParams.size>2||[...url.searchParams.keys()].some(key=>!['r','e'].includes(key))||url.searchParams.has('r')&&!/^[0-9]{1,8}$/.test(url.searchParams.get('r')||'')||url.searchParams.getAll('e').length>1||url.searchParams.getAll('r').length>1)watchFail(400,'INPUT');}
     else if(url.search&&!(directRequest&&request.method==='GET'&&watchDirectRevision(url)))watchFail(400,'INPUT');
     const {room,state}=await watchLoad(env,id);
+    if(shortHost&&room.trial!==true)watchFail(403,'HOST');
     if(operation==='direct')return await watchDirect(request,env,url,room,state);
     if(operation==='claim') {
       if(request.method!=='POST')watchFail(405,'METHOD');
@@ -599,8 +645,8 @@ export async function watchParty(request,env) {
       const existingCookie=watchCookie(request),nonceHash=input.nonce?await watchHash(input.nonce):null;
       const cookie=existingCookie||(input.nonce?await watchClaimCookie(env,id,input.nonce):watchRandom()),hash=await watchHash(cookie);
       // Retrying with the same browser nonce recovers a lost Set-Cookie response.
-      await watchBindGuest(env,room,hash,nonceHash,!!existingCookie);
-      return watchJson(await watchGuestSnapshot(env,room,state,hash),200,{'Set-Cookie':WATCH_COOKIE+'='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+Math.max(1,Math.floor((room.expiresAt-Date.now())/1000))});
+      const guest=await watchBindGuest(env,room,hash,nonceHash,!!existingCookie);
+      return watchJson(await watchGuestSnapshot(env,room,state,guest),200,{'Set-Cookie':WATCH_COOKIE+'='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+Math.max(1,Math.floor((room.expiresAt-Date.now())/1000))});
     }
     if(operation==='external') {
       if(request.method!=='POST')watchFail(405,'METHOD');
@@ -612,7 +658,7 @@ export async function watchParty(request,env) {
       if(!['GET','HEAD'].includes(request.method)||operation==='sync'&&request.method!=='GET')watchFail(405,'METHOD');
       const externalToken=operation!=='sync'&&url.searchParams.has('e')?url.searchParams.get('e'):null;
       const guest=externalToken!==null?await watchExternalGuest(externalToken,env,room):await watchGuest(request,env,id);
-      if(operation==='sync')return watchJson(await watchGuestSnapshot(env,room,state,guest.hash));
+      if(operation==='sync')return watchJson(await watchGuestSnapshot(env,room,state,guest));
       const response=await watchMediaResponse(request,env,url.origin,room,guest,operation==='asset'?url.searchParams.get('t'):null,externalToken);
       if(!shortMedia)return response;
       const headers=new Headers(response.headers);
@@ -621,15 +667,20 @@ export async function watchParty(request,env) {
     }
     await watchHost(request,room);
     if(!operation&&request.method==='GET')return watchJson(watchPublic(room,state));
-    if(!operation&&request.method==='DELETE'){await watchPut(env,watchClosedKey(id),{expiresAt:room.expiresAt+WATCH_HEARTBEAT});await watchRemove(env,id);return watchJson({ok:true});}
+    if(!operation&&request.method==='DELETE'){await watchEnd(env,room);return watchJson({ok:true},200,cors);}
     if(operation==='state'&&request.method==='PUT') {
       const input=await watchBody(request);watchFields(input,['positionMs','durationMs','playing','speed','liveOffsetMs','media']);const next=watchPlayback(input);
       if(input.media) {
         const media=watchMedia(input.media,env,url.origin),hash=await watchHash(media.url);
-        if(hash!==room.sourceHash){room.sourceHash=hash;room.mediaRevision++;room.source=await watchSeal({url:media.url,id,revision:room.mediaRevision},env);}
+        if(hash!==room.sourceHash){
+          if(room.trial===true){await watchEnd(env,room);watchFail(410,'ENDED');}
+          room.sourceHash=hash;
+          room.mediaRevision++;
+          room.source=await watchSeal({url:media.url,id,revision:room.mediaRevision},env);
+        }
         room.title=media.title;room.kind=media.kind;room.mediaType=media.mediaType;room.videoCodec=media.videoCodec;room.audioCodec=media.audioCodec;room.directAvailable=!!watchDirectSource(media.url,media.kind);await watchPut(env,watchRoomKey(id),room);
       }
-      await watchPut(env,watchStateKey(id),next);return watchJson(watchPublic(room,next));
+      await watchPut(env,watchStateKey(id),next);return watchJson(watchPublic(room,next),200,cors);
     }
     watchFail(405,'METHOD');
   } catch(error) {
