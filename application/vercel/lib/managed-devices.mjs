@@ -6,6 +6,14 @@ const api='/api/managed';
 const prefix='managed-devices/';
 const cookie='__Host-abbeedo_managed';
 const provider='http://maglobalxx.xyz:2052';
+const httpOrigin='http://iphone.abbeedo.com';
+const httpApi=api+'/http';
+const previewDuration=10*60*1000;
+const previewContext=new TextEncoder().encode('abbeedo managed http preview v1');
+const previewCors={
+  'Access-Control-Allow-Origin':httpOrigin,'Access-Control-Expose-Headers':'Accept-Ranges, Content-Range',
+  'Vary':'Origin',
+};
 const headers={'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const utf8=new TextEncoder(), decoder=new TextDecoder();
 const codePattern=/^[A-F0-9]{16}$/;
@@ -56,6 +64,26 @@ async function seal(account,row,env){
 async function open(row,env){
   const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(row.secret.iv),additionalData:context(row)},await encryptionKey(env),unpack(row.secret.body));
   return JSON.parse(decoder.decode(data));
+}
+async function previewLink(row,env){
+  const expiresAt=Math.min(row.endsAt??Infinity,Date.now()+previewDuration);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const bytes=utf8.encode(JSON.stringify({code:row.code,revision:row.revision,expiresAt}));
+  const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:previewContext},await encryptionKey(env),bytes);
+  return httpOrigin+'/managed/#access='+pack(iv)+'.'+pack(body);
+}
+async function previewAccess(value,env){
+  if(!/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(value||''))fail(403,'PREVIEW');
+  const [iv,body]=value.split('.');
+  let ticket;
+  try{
+    const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:previewContext},await encryptionKey(env),unpack(body));
+    ticket=JSON.parse(decoder.decode(bytes));
+  }catch(error){if(error?.status===503)throw error;fail(403,'PREVIEW');}
+  if(!ticket||!codePattern.test(ticket.code)||!Number.isSafeInteger(ticket.expiresAt)||ticket.expiresAt<=Date.now())fail(410,'PREVIEW');
+  const row=await liveRecord(env,ticket.code);
+  if(row.revision!==ticket.revision)fail(410,'INACTIVE');
+  return {row,expiresAt:ticket.expiresAt};
 }
 async function readInput(request,keys){
   if(!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||''))fail(415,'INPUT');
@@ -192,9 +220,9 @@ async function catalogRoute(request,env,url,row){
   if(!response.headers.get('content-type')?.startsWith('application/x-ndjson'))fail(502,'CATALOG');
   return cleanCatalog(response,kind,account);
 }
-async function mediaRoute(request,env,url,row){
-  const match=/^\/api\/managed\/media\/(live|movie|episode)\/(\d{1,15})\/([a-z0-9]{2,8})$/.exec(url.pathname);
-  if(!match||!playbackKinds.has(match[1])||!extensions.has(match[3])||url.searchParams.size!==(url.searchParams.has('t')?1:0)||
+async function mediaRoute(request,env,url,row,preview){
+  const match=/^\/api\/managed(?:\/http)?\/media\/(live|movie|episode)\/(\d{1,15})\/([a-z0-9]{2,8})$/.exec(url.pathname);
+  if(!match||!playbackKinds.has(match[1])||!extensions.has(match[3])||url.searchParams.size!==(url.searchParams.has('t')?1:0)+(preview?1:0)||
     url.searchParams.getAll('t').length>1)fail(400,'INPUT');
   const [,kind,id,extension]=match;
   if(kind==='live'&&!['ts','m3u8'].includes(extension))fail(400,'INPUT');
@@ -206,31 +234,58 @@ async function mediaRoute(request,env,url,row){
     source=address.href;
   }
   return managedWatchMedia(request,{...env,WATCH_FALLBACK:ownedWatchTransport(env)},{
-    id:row.revision+':'+kind+':'+id+':'+extension,kind,source,endsAt:row.endsAt??Number.MAX_SAFE_INTEGER,assetPath:url.pathname,
+    id:row.revision+':'+kind+':'+id+':'+extension,kind,source,
+    endsAt:preview?.expiresAt??row.endsAt??Number.MAX_SAFE_INTEGER,
+    assetPath:url.pathname+(preview?'?access='+encodeURIComponent(preview.value):''),
     async check(){if((await liveRecord(env,row.code)).revision!==row.revision)fail(410,'INACTIVE');},
   });
+}
+
+async function httpPreviewRoute(request,env,url){
+  const method=request.method,media=url.pathname.startsWith(httpApi+'/media/');
+  const allowed=media?['GET','HEAD']:['GET'];
+  if(method==='OPTIONS'&&allowed.includes(request.headers.get('access-control-request-method'))){
+    return new Response(null,{status:204,headers:{...headers,...previewCors,'Access-Control-Allow-Methods':allowed.join(', '),'Access-Control-Allow-Headers':'Authorization, Range'}});
+  }
+  if(!allowed.includes(method))fail(405,'METHOD');
+  const value=media?url.searchParams.get('access'):(request.headers.get('authorization')||'').replace(/^Bearer /,'');
+  const {row,expiresAt}=await previewAccess(value,env);
+  if(media)return mediaRoute(request,env,url,row,{value,expiresAt});
+  if(url.pathname===httpApi+'/session'&&!url.search)
+    return json({code:row.code,status:'active',endsAt:expiresAt,revision:row.revision,serverNow:Date.now()});
+  if(url.pathname===httpApi+'/catalog')return catalogRoute(request,env,url,row);
+  fail(404,'NOT_FOUND');
+}
+function withPreviewCors(response){
+  const output=new Headers(response.headers);
+  for(const [key,value] of Object.entries(previewCors))output.set(key,value);
+  return new Response(response.body,{status:response.status,headers:output});
 }
 
 export async function managedDevices(request,env){
   const url=new URL(request.url),origin=request.headers.get('origin');
   const mutation=!['GET','HEAD'].includes(request.method);
-  if((mutation||origin)&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site')return json({error:'الطلب غير مسموح.'},403);
-  if(!env.BUCKET)return json({error:'خدمة الأجهزة غير متاحة الآن.'},503);
+  const preview=url.pathname.startsWith(httpApi+'/');
+  if(preview?origin!==httpOrigin:((mutation||origin)&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
+    return json({error:'الطلب غير مسموح.'},403);
+  if(!env.BUCKET)return json({error:'خدمة الأجهزة غير متاحة الآن.'},503,preview?previewCors:{});
   try{
+    if(preview)return withPreviewCors(await httpPreviewRoute(request,env,url));
     if(url.pathname.startsWith('/api/admin/managed-devices'))return await adminRoute(request,env,url);
     if(url.pathname===api+'/session'&&request.method==='POST'&&!url.search)return await deviceSession(request,env);
     const secret=cookieValue(request);
     if(!secret)fail(403,'DEVICE');
     const row=await liveRecord(env,await deviceCode(secret));
+    if(url.pathname===api+'/http-link'&&request.method==='POST'&&!url.search)return json({url:await previewLink(row,env)});
     if(url.pathname===api+'/catalog'&&request.method==='GET')return await catalogRoute(request,env,url,row);
     if(url.pathname.startsWith(api+'/media/')&&['GET','HEAD'].includes(request.method))return await mediaRoute(request,env,url,row);
     fail(404,'NOT_FOUND');
   }catch(error){
     const status=Number.isInteger(error?.status)?error.status:503;
     const messages={ADMIN:'سجّل دخول الإدارة أولًا.',DEVICE:'افتح شاشة تفعيل الجهاز أولًا.',INACTIVE:'تم إيقاف اشتراك هذا الجهاز.',
-      CONFLICT:'تغيّر الاشتراك أثناء العملية. حدّث البيانات وحاول مرة أخرى.',INPUT:'تحقق من الحقول المطلوبة.',SOURCE_HOST:'هذا السيرفر غير مفعّل في أبوناصر TV.',
+      PREVIEW:'انتهت تجربة HTTP. افتح رابط تجربة جديد من صفحة العملاء.',CONFLICT:'تغيّر الاشتراك أثناء العملية. حدّث البيانات وحاول مرة أخرى.',INPUT:'تحقق من الحقول المطلوبة.',SOURCE_HOST:'هذا السيرفر غير مفعّل في أبوناصر TV.',
       SOURCE_URL:'عنوان خادم الاشتراك غير صالح.',CATALOG:'تعذّر تحميل قائمة المحتوى من المزود.',MEDIA:'تعذّر تشغيل الفيديو من المصدر.'};
     const upstreamStatus=Number.isInteger(error?.upstreamStatus)?error.upstreamStatus:undefined;
-    return json({error:messages[error?.code]||'تعذّر إكمال الطلب.',code:error?.code||'UNAVAILABLE',...(upstreamStatus?{upstreamStatus}:{})},upstreamStatus===459?459:status);
+    return json({error:messages[error?.code]||'تعذّر إكمال الطلب.',code:error?.code||'UNAVAILABLE',...(upstreamStatus?{upstreamStatus}:{})},upstreamStatus===459?459:status,preview?previewCors:{});
   }
 }

@@ -9,7 +9,7 @@ import {relay} from '../../worker/relay.mjs';
 
 const headers={'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const version=typeof __ABBEEDO_VERSION__==='string'?__ABBEEDO_VERSION__:'development';
-export const isMediaPath=path=>path.startsWith('/api/managed/media/')||['/api/media','/api/relay','/api/stream'].includes(path)||/^\/api\/watch\/rooms\/[a-f0-9-]+\/(?:media|asset)$/.test(path);
+export const isMediaPath=path=>/^\/api\/managed(?:\/http)?\/media\//.test(path)||['/api/media','/api/relay','/api/stream'].includes(path)||/^\/api\/watch\/rooms\/[a-f0-9-]+\/(?:media|asset)$/.test(path);
 export function trustedRequest(request,{ip}={}){const next=new Headers(request.headers);next.delete('cf-connecting-ip');if(typeof ip==='string'&&ip.length<=64)next.set('cf-connecting-ip',ip);return new Request(request,{headers:next});}
 // Returning a smaller valid range lets media clients make subsequent range
 // requests instead of keeping one finite-file invocation open for a whole movie.

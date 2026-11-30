@@ -42,8 +42,8 @@ function fixture(){
    return new Response('media',{headers:{'Content-Type':'video/mp2t'}});
   },
  };
- const request=(path,{method='GET',body,cookie,source=origin}={})=>routeAPI(new Request(origin+path,{
-  method,headers:{Origin:source,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{})},
+ const request=(path,{method='GET',body,cookie,source=origin,extraHeaders={}}={})=>routeAPI(new Request(origin+path,{
+  method,headers:{Origin:source,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{}),...extraHeaders},
   ...(body?{body:JSON.stringify(body)}:{}),
  }),env);
  const cookie=response=>response.headers.get('set-cookie').split(';')[0];
@@ -110,4 +110,52 @@ test('an expired assignment stays closed and signed segments remain invalid afte
  await request(entry,{method:'PUT',cookie:owner,body:subscription});
  await request(session,{method:'POST',cookie:device});
  assert.equal((await request(segment,{cookie:device})).status,403);
+});
+
+test('the iPhone HTTP preview uses a short-lived read-only capability for the existing device',async t=>{
+ let now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ const {request,activate,login}=fixture();
+ const {code,device}=await activate(),owner=await login();
+ const entry=admin+'/'+code,httpSite='http://iphone.abbeedo.com';
+ const httpSession='/api/managed/http/session';
+ const issue='/api/managed/http-link';
+ assert.equal((await request(issue,{method:'POST'})).status,403);
+ assert.equal((await request(entry,{method:'PUT',cookie:owner,body:subscription})).status,200);
+ await request(session,{method:'POST',cookie:device});
+ const issued=await request(issue,{method:'POST',cookie:device});
+ assert.equal(issued.status,200);
+ const {url}=await issued.json(),destination=new URL(url);
+ assert.equal(destination.origin+destination.pathname,httpSite+'/managed/');
+ assert.ok(!url.includes(user)&&!url.includes(password));
+ const ticket=new URLSearchParams(destination.hash.slice(1)).get('access');
+ const auth={Authorization:'Bearer '+ticket};
+ const preview={source:httpSite,extraHeaders:auth};
+ assert.equal((await request(httpSession,{...preview,source:'http://outside.test'})).status,403);
+ assert.equal((await request(issue,{...preview,method:'POST',cookie:device})).status,403);
+ assert.equal((await request('/api/managed/catalog?kind=live',{extraHeaders:auth})).status,403);
+ const snapshot=await request(httpSession,preview).then(r=>r.json());
+ assert.equal(snapshot.code,code);
+ assert.equal(snapshot.endsAt,now+600000);
+ const catalog=await request('/api/managed/http/catalog?kind=live',preview);
+ assert.equal(catalog.status,200);
+ assert.equal(catalog.headers.get('access-control-allow-origin'),httpSite);
+ assert.ok(!(await catalog.text()).includes(user));
+ const path=media.replace('/managed/','/managed/http/')+'?access='+ticket;
+ const preflight=await request(path,{method:'OPTIONS',source:httpSite,extraHeaders:{'Access-Control-Request-Method':'GET'}});
+ assert.equal(preflight.status,204);
+ const response=await request(path,{source:httpSite});
+ assert.equal(response.status,200);
+ const manifest=await response.text();
+ const segment=manifest.trim().split('\n').at(-1);
+ assert.match(segment,/^\/api\/managed\/http\/media\//);
+ assert.ok(!manifest.includes(password));
+ assert.equal((await request(segment,{source:httpSite})).status,200);
+ now+=600000;
+ assert.equal((await request(httpSession,preview)).status,410);
+ assert.equal((await request(segment,{source:httpSite})).status,410);
+ const next=await request(issue,{method:'POST',cookie:device}).then(r=>r.json());
+ const nextTicket=new URLSearchParams(new URL(next.url).hash.slice(1)).get('access');
+ await request(entry,{method:'DELETE',cookie:owner});
+ assert.equal((await request(httpSession,{source:httpSite,extraHeaders:{Authorization:'Bearer '+nextTicket}})).status,410);
 });

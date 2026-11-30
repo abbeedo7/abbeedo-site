@@ -3,9 +3,36 @@ import {createPlayer} from '/app/player.js';
 const $=id=>document.getElementById(id);
 const labels={live:'البث المباشر',movie:'الأفلام',series:'المسلسلات'};
 const activation=$('activation'),library=$('library'),video=$('video');
+const preview=document.documentElement.dataset.managedPreview==='http';
+const offerPreview=!preview&&new URLSearchParams(location.search).get('test')==='http';
+const service=preview?'https://www.abbeedo.com/api/managed/http':'/api/managed';
+const previewStorage='abbeedo-managed-http-preview';
+let access;
+if(preview){
+  const candidate=new URLSearchParams(location.hash.slice(1)).get('access');
+  if(location.hash)history.replaceState(null,'',location.pathname);
+  try{
+    access=candidate||sessionStorage.getItem(previewStorage);
+    if(candidate)sessionStorage.setItem(previewStorage,candidate);
+  }catch{access=candidate;}
+  if(!/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(access||''))access=undefined;
+  video.crossOrigin='anonymous';
+  $('check').hidden=true;
+  $('preview-entry').hidden=false;
+}
 let session, poll, lease, controller, kind='live', series=null, items=[], visible=60, installPrompt;
 let catalogLoaded=false;
 const say=(id,text)=>{$(id).textContent=text;};
+function api(path,options={}){
+  return fetch(service+path,preview
+    ?{...options,credentials:'omit',redirect:'error',headers:{Authorization:'Bearer '+access}}
+    :options);
+}
+function closePreview(){
+  access=undefined;
+  try{sessionStorage.removeItem(previewStorage);}catch{}
+  locked('انتهت تجربة HTTP. افتح رابط تجربة جديد من صفحة العملاء.');
+}
 const player=createPlayer({video,onStatus:message=>say('playback-status',message),onError:error=>say('playback-status',error.message)});
 player.configure({nativeFallback:false,buffer:'stable',language:'ar'});
 
@@ -33,15 +60,17 @@ function deviceMessage(state){
 }
 async function check(){
   if($('check').disabled)return;
+  if(preview&&!access){closePreview();return;}
   clearTimeout(poll);
   $('check').disabled=true;
   try{
-    const response=await fetch('/api/managed/session',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
+    const response=await api('/session',{method:preview?'GET':'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
+    if(preview&&[403,410].includes(response.status)){closePreview();return;}
     if(!response.ok)throw Error('session');
     const next=await response.json();
     if(!/^[A-F0-9]{16}$/.test(next.code))throw Error('session');
     $('code').textContent=next.code.match(/.{4}/g).join(' ');
-    $('copy').hidden=false;
+    $('copy').hidden=preview;
     const changed=next.revision!==session?.revision;
     session=next;
     if(next.status!=='active'){locked(deviceMessage(next.status));return;}
@@ -50,10 +79,12 @@ async function check(){
     const remaining=next.endsAt?next.endsAt-next.serverNow:30000;
     if(remaining<=0){locked(deviceMessage('expired'));return;}
     lease=setTimeout(()=>{
-      locked(next.endsAt&&remaining<=30000?deviceMessage('expired'):'تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
+      if(preview&&remaining<=30000)closePreview();
+      else locked(next.endsAt&&remaining<=30000?deviceMessage('expired'):'تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
     },Math.min(remaining,30000));
     activation.hidden=true;
     library.hidden=false;
+    $('http-preview').hidden=!offerPreview;
     if(!catalogLoaded){
       catalogLoaded=true;
       void load();
@@ -62,7 +93,7 @@ async function check(){
     if(!session||library.hidden)locked('تعذّر الاتصال بخدمة التفعيل. تحقق من الإنترنت وأعد المحاولة.');
   }finally{
     $('check').disabled=false;
-    if(!document.hidden)poll=setTimeout(check,session?.status==='active'?10000:12000);
+    if(!document.hidden&&(!preview||access))poll=setTimeout(check,session?.status==='active'?10000:12000);
   }
 }
 function render(){
@@ -101,7 +132,7 @@ async function load(seriesItem=series){
   say('catalog-status','جارٍ تحميل القائمة…');
   try{
     const params=new URLSearchParams({kind,...(series?{series:series.id}:{})});
-    const response=await fetch('/api/managed/catalog?'+params,{signal:request.signal,cache:'no-store'});
+    const response=await api('/catalog?'+params,{signal:request.signal,cache:'no-store'});
     if(response.status===410||response.status===403){void check();return;}
     if(!response.ok)throw Error('catalog');
     function accept(data){
@@ -134,8 +165,8 @@ async function load(seriesItem=series){
 }
 function play(item){
   if(library.hidden||session?.status!=='active')return;
-  const root='/api/managed/media/'+item.kind+'/'+item.id+'/';
-  const candidate=extension=>({url:location.origin+root+extension,mime:extension==='m3u8'?'application/vnd.apple.mpegurl':extension==='ts'?'video/mp2t':extension==='mp4'?'video/mp4':''});
+  const root=service+'/media/'+item.kind+'/'+item.id+'/';
+  const candidate=extension=>({url:new URL(root+extension+(preview?'?access='+encodeURIComponent(access):''),location.origin).href,mime:extension==='m3u8'?'application/vnd.apple.mpegurl':extension==='ts'?'video/mp2t':extension==='mp4'?'video/mp4':''});
   const live=item.kind==='live';
   const source=live?{...candidate('m3u8'),alternatives:[candidate('ts')]}:candidate(item.extension);
   say('playing',item.name);
@@ -160,9 +191,27 @@ $('copy').onclick=async()=>{
     say('activation-message','تم نسخ رمز الجهاز.');
   }catch{say('activation-message','حدّد الرمز أعلاه وانسخه.');}
 };
+$('http-preview').onclick=async()=>{
+  if(!offerPreview||session?.status!=='active')return;
+  $('http-preview').disabled=true;
+  $('http-preview-status').hidden=false;
+  say('http-preview-status','جارٍ تجهيز رابط التجربة…');
+  try{
+    const response=await api('/http-link',{method:'POST',cache:'no-store'});
+    if(!response.ok)throw Error('preview');
+    const {url}=await response.json(),destination=new URL(url);
+    const ticket=new URLSearchParams(destination.hash.slice(1)).get('access');
+    if(destination.origin!=='http://iphone.abbeedo.com'||destination.pathname!=='/managed/'||
+       destination.search||destination.username||destination.password||
+       !/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(ticket||''))throw Error('preview');
+    stop();
+    location.assign(destination.href);
+  }catch{say('http-preview-status','تعذّر تجهيز رابط التجربة. أعد المحاولة.');}
+  finally{$('http-preview').disabled=false;}
+};
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-$('install-note').hidden=!!installed||!/iPhone|iPad|iPod/i.test(navigator.userAgent);
-if('serviceWorker'in navigator)void navigator.serviceWorker.register('/managed/sw.js').catch(()=>{});
+$('install-note').hidden=preview||!!installed||!/iPhone|iPad|iPod/i.test(navigator.userAgent);
+if(!preview&&'serviceWorker'in navigator)void navigator.serviceWorker.register('/managed/sw.js').catch(()=>{});
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('install').hidden=false;});
 $('install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('install').hidden=true;};
 document.addEventListener('visibilitychange',()=>{

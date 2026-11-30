@@ -322,7 +322,8 @@ async function watchAssetUrl(value,base,room,env,origin,externalToken,cdnOrigins
     try{url=env.WATCH_FALLBACK.assetURL(value,base);}catch{watchFail(502,'MANIFEST');}
   }else url=watchScopedUrl(watchResolveUrl(value,base).href,env,origin,cdnOrigins).href;
   const token=await watchSeal({url,id:room.id,revision:room.mediaRevision,expiresAt:room.expiresAt,...(cdnOrigins.length?{cdnOrigins}:{}),...(owned?{owned:true}:{})},env);
-  return (assetPath||'/api/watch/rooms/'+room.id+'/asset')+'?t='+token+(externalToken?'&e='+externalToken:'');
+  const path=assetPath||'/api/watch/rooms/'+room.id+'/asset';
+  return path+(path.includes('?')?'&':'?')+'t='+token+(externalToken?'&e='+externalToken:'');
 }
 async function watchRewrite(text,base,room,env,origin,externalToken,cdnOrigins=[],owned=false,assetPath) {
   if(!text.trimStart().startsWith('#EXTM3U'))watchFail(502,'MANIFEST');
