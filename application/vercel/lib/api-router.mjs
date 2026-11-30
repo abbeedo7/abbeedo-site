@@ -1,3 +1,4 @@
+import {managedDevices} from './managed-devices.mjs';
 import {routeTVAPI} from './tv-api.mjs';
 import {handleOwnedClient,handleOwnedClientMedia,ownedWatchTransport} from './owned-client-relay.mjs';
 import {watchParty} from '../../worker/watch-party.mjs';
@@ -8,7 +9,7 @@ import {relay} from '../../worker/relay.mjs';
 
 const headers={'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const version=typeof __ABBEEDO_VERSION__==='string'?__ABBEEDO_VERSION__:'development';
-export const isMediaPath=path=>['/api/media','/api/relay','/api/stream'].includes(path)||/^\/api\/watch\/rooms\/[a-f0-9-]+\/(?:media|asset)$/.test(path);
+export const isMediaPath=path=>path.startsWith('/api/managed/media/')||['/api/media','/api/relay','/api/stream'].includes(path)||/^\/api\/watch\/rooms\/[a-f0-9-]+\/(?:media|asset)$/.test(path);
 export function trustedRequest(request,{ip}={}){const next=new Headers(request.headers);next.delete('cf-connecting-ip');if(typeof ip==='string'&&ip.length<=64)next.set('cf-connecting-ip',ip);return new Request(request,{headers:next});}
 // Returning a smaller valid range lets media clients make subsequent range
 // requests instead of keeping one finite-file invocation open for a whole movie.
@@ -25,6 +26,7 @@ export async function routeAPI(request,env){
     if(path==='/api/watch/rooms'||path.startsWith('/api/watch/rooms/'))return await watchParty(boundedMediaRequest(request),{...env,WATCH_FALLBACK:ownedWatchTransport(env)});
     if(path==='/api/device-pairings'||path.startsWith('/api/device-pairings/'))return await devicePairing(request,env);
     if(path==='/api/announcements'||path==='/api/admin/announcements')return await announcements(request,env);
+    if(path.startsWith('/api/managed/')||path==='/api/admin/managed-devices'||path.startsWith('/api/admin/managed-devices/'))return await managedDevices(boundedMediaRequest(request),env);
     if(['/api/admin/login','/api/admin/logout','/api/admin/session'].includes(path))return await adminAuth(request,env);
     return Response.json({error:'المسار غير متاح.',code:'NOT_FOUND'},{status:404,headers});
   }catch{return Response.json({error:'تعذر إكمال الطلب. حاول مجددًا.',code:'REQUEST_FAILED'},{status:502,headers});}

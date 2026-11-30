@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10151f">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>إدارة أجهزة ابوناصر TV</title>
+  <link rel="stylesheet" href="/managed/style.css">
+  <script type="module" src="/manage-devices/admin.js"></script>
+</head>
+<body>
+  <header class="top"><img src="/brand.png" alt="" width="45" height="45"><h1>إدارة أجهزة ابوناصر TV</h1></header>
+  <main>
+    <p id="message" role="status"></p>
+    <section class="panel" id="login-panel" hidden>
+      <h2>دخول الإدارة</h2>
+      <form id="login">
+        <label>البريد الإلكتروني <input name="email" type="email" autocomplete="username" required></label>
+        <label>كلمة مرور الإدارة <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary">دخول</button>
+      </form>
+    </section>
+    <div id="dashboard" hidden>
+      <div class="actions"><a href="/managed/" target="_blank" rel="noopener">رابط تطبيق العميل</a><button id="logout" type="button">خروج</button></div>
+      <section class="panel">
+        <h2>تفعيل اشتراك على جهاز</h2>
+        <form id="assignment" autocomplete="off">
+          <div class="fields">
+            <label>رمز الجهاز <input name="code" dir="ltr" placeholder="XXXX XXXX XXXX XXXX" maxlength="24" required></label>
+            <label>اسم العميل <input name="name" maxlength="100" required></label>
+            <label>خادم الاشتراك <input name="server" type="url" dir="ltr" placeholder="خادم أبوناصر الافتراضي"></label>
+            <label>اسم مستخدم الاشتراك <input name="username" dir="ltr" maxlength="512" spellcheck="false" autocomplete="off" required></label>
+            <label>كلمة مرور الاشتراك <input name="password" type="password" dir="ltr" maxlength="512" autocomplete="new-password" required></label>
+            <label>مدة المشاهدة
+              <select name="minutes">
+                <option value="0">حتى تسحب الاشتراك</option>
+                <option value="20">٢٠ دقيقة من أول دخول</option>
+                <option value="60">٦٠ دقيقة من أول دخول</option>
+              </select>
+            </label>
+          </div>
+          <button class="primary">تفعيل الجهاز</button>
+        </form>
+      </section>
+      <section class="panel">
+        <div class="line"><h2>الأجهزة</h2><button id="refresh" type="button">تحديث</button></div>
+        <p id="list-status" role="status"></p>
+        <ul id="devices" class="devices"></ul>
+        <button id="next" type="button" hidden>عرض المزيد</button>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

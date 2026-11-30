@@ -44,7 +44,7 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
  const appFiles=await files(frontend),copied=[];
  for(const file of appFiles){
   const relative=path.relative(frontend,file);if(relative==='sw.js')continue;
-  if(directHTTP&&/^pair\.(?:html|js|css)$/.test(relative))continue;
+  if(directHTTP&&(/^(?:managed|manage-devices)\//.test(relative)||/^pair\.(?:html|js|css)$/.test(relative)))continue;
   const target=relative==='index.html'?appPath.slice(1):relative;
   const destination=path.join(staticDir,target);
   await fs.mkdir(path.dirname(destination),{recursive:true});await fs.copyFile(file,destination);
@@ -57,13 +57,13 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
   manifest.id=directHTTP?'/':'/app';manifest.scope='/';manifest.start_url=directHTTP?'/':'/app?source=installed';
   await fs.writeFile(destination,JSON.stringify(manifest,null,2)+'\n');
  }
- const shell=copied.filter(file=>!file.includes('watch-demo')&&!['/sw.js','/version.json','/pair.html','/pair.js','/pair.css','/watch.html','/watch.js','/watch.css','/watch-media.js'].includes(file));
+ const shell=copied.filter(file=>!/^\/(?:managed|manage-devices)\//.test(file)&&!file.includes('watch-demo')&&!['/sw.js','/version.json','/pair.html','/pair.js','/pair.css','/watch.html','/watch.js','/watch.css','/watch-media.js'].includes(file));
  const fingerprint=createHash('sha256');for(const file of copied.filter(file=>!file.includes('watch-demo'))){fingerprint.update(file);fingerprint.update(await fs.readFile(path.join(staticDir,file.slice(1))));}
  const revision=fingerprint.digest('hex').slice(0,16);
  for(const file of copied){
   const target=path.join(staticDir,file.slice(1));
-  if(file.startsWith('/app/')&&/\.(?:m?js)$/.test(file))await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
-  else if(file==='/watch.html')await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
+  if((file.startsWith('/app/')||file.startsWith('/managed/'))&&/\.(?:m?js)$/.test(file))await fs.writeFile(target,versionModuleImports(await fs.readFile(target,'utf8'),revision));
+  else if(['/watch.html','/managed/index.html','/manage-devices/index.html'].includes(file))await fs.writeFile(target,versionHTMLAssets(await fs.readFile(target,'utf8'),revision));
   else if(file===appPath){
    let html=await fs.readFile(target,'utf8');
    if(directHTTP){

@@ -69,6 +69,10 @@ const routes=[
  {src:'/assets/(.*)',headers:{'Cache-Control':'public, max-age=0, must-revalidate'},continue:true},
  {src:'^/(?:index\\.html|app\\.html|apps(?:/index\\.html)?)?$',headers:{'Cache-Control':'no-cache, max-age=0, must-revalidate'},continue:true},
  {src:'^/(?:watch|pair)\\.html$',headers:noCache,continue:true},
+ {src:'^/(?:managed|manage-devices)/.*',headers:noCache,continue:true},
+ {src:'^/managed$',status:308,headers:{Location:'/managed/',...noCache}},
+ {src:'^/managed/$',headers:noCache,dest:'/managed/index.html'},
+ {src:'^/manage-devices/?$',headers:noCache,dest:'/manage-devices/index.html'},
  {src:'^/apps/?$',dest:'/apps/index.html'},
  {handle:'filesystem'},
  {src:'/(.*)',status:404,dest:'/404.html'}

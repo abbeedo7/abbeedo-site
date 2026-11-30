@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,pbkdf2Sync} from 'node:crypto';
+import {routeAPI} from '../application/vercel/lib/api-router.mjs';
+
+const origin='https://www.abbeedo.com';
+const user='managed-fixture-user',password='managed-fixture-secret';
+const adminPassword='fixture-admin-secret',adminEmail='owner@example.test',salt='1a2b3c4d';
+const admin='/api/admin/managed-devices',session='/api/managed/session';
+const media='/api/managed/media/live/7/m3u8';
+const subscription={name:'عميل تجريبي',server:'',username:user,password,minutes:20};
+
+function fixture(){
+ const rows=new Map();
+ let next=0;
+ const env={
+  CLIENT_SECRET:'a'.repeat(64),RELAY_KEY:'b'.repeat(64),ADMIN_LOGIN_EMAIL:adminEmail,ADMIN_PASSWORD_SALT:salt,
+  ADMIN_PASSWORD_HASH:pbkdf2Sync(adminPassword,Buffer.from(salt,'hex'),100000,32,'sha256').toString('hex'),
+  BUCKET:{
+   async get(key){const entry=rows.get(key);return entry?{etag:entry.etag,json:()=>JSON.parse(entry.body)}:null;},
+   async put(key,body,{onlyIf}={}){
+    const previous=rows.get(key);
+    if((onlyIf?.etagMatches&&onlyIf.etagMatches!==previous?.etag)||(onlyIf?.etagDoesNotMatch==='*'&&previous))return null;
+    const entry={body,etag:String(++next)};
+    rows.set(key,entry);return entry;
+   },
+   async delete(key){rows.delete(key);},
+   async list({prefix}){return {objects:[...rows.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key})),truncated:false};},
+  },
+  async CLIENT_FETCH(address){
+   const url=new URL(address);
+   assert.equal(url.searchParams.get('username'),user);
+   assert.equal(url.searchParams.get('password'),password);
+   if(url.searchParams.get('action')==='get_live_categories')return Response.json([{category_id:1,category_name:'Test'}]);
+   return Response.json([{stream_id:7,category_id:1,name:'Test channel '+user,stream_icon:'http://fixture.invalid/'+password}]);
+  },
+  async WATCH_FETCH(address){
+   const url=new URL(address);
+   assert.ok(url.pathname.includes(user+'/'));
+   if(url.pathname.endsWith('.m3u8'))return new Response('#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:1,'+password+'\nsegment0.ts\n',
+      {headers:{'Content-Type':'application/vnd.apple.mpegurl'}});
+   return new Response('media',{headers:{'Content-Type':'video/mp2t'}});
+  },
+ };
+ const request=(path,{method='GET',body,cookie,source=origin}={})=>routeAPI(new Request(origin+path,{
+  method,headers:{Origin:source,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{})},
+  ...(body?{body:JSON.stringify(body)}:{}),
+ }),env);
+ const cookie=response=>response.headers.get('set-cookie').split(';')[0];
+ const activate=async()=>{
+  const response=await request(session,{method:'POST'});
+  const data=await response.json();
+  assert.equal(data.status,'pending');
+  return {code:data.code,device:cookie(response)};
+ };
+ const login=async()=>{
+  const response=await request('/api/admin/login',{method:'POST',body:{email:adminEmail,password:adminPassword}});
+  assert.equal(response.status,200);
+  return cookie(response);
+ };
+ return {rows,request,activate,login};
+}
+test('a managed subscription is encrypted at rest and only the assigned browser can play or load it',async()=>{
+ const {rows,request,activate,login}=fixture();
+ const {code,device}=await activate();
+ const {device:other}=await activate(),owner=await login();
+ assert.equal(code,createHash('sha256').update(device.split('=')[1]).digest('hex').slice(0,16).toUpperCase());
+ const entry=admin+'/'+code;
+ assert.equal((await request(entry,{method:'PUT',cookie:device,body:subscription})).status,401);
+ assert.equal((await request(entry,{method:'PUT',cookie:owner,source:'https://external.test',body:subscription})).status,403);
+ assert.equal((await request(entry,{method:'PUT',cookie:owner,body:subscription})).status,200);
+ assert.equal((await request(media,{cookie:device})).status,410);
+ const started=await request(session,{method:'POST',cookie:device}).then(r=>r.json());
+ assert.equal(started.status,'active');
+ assert.ok(started.endsAt>=Date.now()+1199900);
+ assert.equal((await request(media,{cookie:other})).status,410);
+ const list=await request(admin,{cookie:owner}).then(r=>r.text());
+ const catalog=await request('/api/managed/catalog?kind=live',{cookie:device}).then(r=>r.text());
+ assert.match(catalog,/"id":"7"/);
+ for(const body of [list,catalog,rows.get('managed-devices/'+code+'.json').body]){
+  assert.ok(!body.includes(user));
+  assert.ok(!body.includes(password));
+ }
+ const manifest=await request(media,{cookie:device});
+ assert.equal(manifest.status,200);
+ const hls=await manifest.text();
+ assert.ok(!hls.includes(user)&&!hls.includes(password));
+ const segment=hls.trim().split('\n').at(-1);
+ assert.match(segment,/^\/api\/managed\/media\/live\/7\/m3u8\?t=[A-Za-z0-9_-]+$/);
+ assert.equal(await request(segment,{cookie:device}).then(r=>r.text()),'media');
+ assert.equal((await request(segment,{cookie:other})).status,410);
+ assert.equal((await request(entry,{method:'DELETE',cookie:owner})).status,200);
+ assert.equal((await request(segment,{cookie:device})).status,410);
+ assert.equal((await request(session,{method:'POST',cookie:device}).then(r=>r.json())).status,'revoked');
+ assert.equal(JSON.parse(rows.get('managed-devices/'+code+'.json').body).secret,undefined);
+});
+test('an expired assignment stays closed and signed segments remain invalid after reassignment',async t=>{
+ let now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ const {request,activate,login}=fixture();
+ const {code,device}=await activate(),owner=await login(),entry=admin+'/'+code;
+ await request(entry,{method:'PUT',cookie:owner,body:subscription});
+ const first=await request(session,{method:'POST',cookie:device}).then(r=>r.json());
+ const segment=(await request(media,{cookie:device}).then(r=>r.text())).trim().split('\n').at(-1);
+ now+=1200000;
+ const ended=await request(session,{method:'POST',cookie:device}).then(r=>r.json());
+ assert.equal(ended.status,'expired');
+ assert.equal(ended.endsAt,first.endsAt);
+ assert.equal((await request(segment,{cookie:device})).status,410);
+ await request(entry,{method:'PUT',cookie:owner,body:subscription});
+ await request(session,{method:'POST',cookie:device});
+ assert.equal((await request(segment,{cookie:device})).status,403);
+});
