@@ -4,46 +4,80 @@ const $=id=>document.getElementById(id);
 const labels={live:'البث المباشر',movie:'الأفلام',series:'المسلسلات'};
 const activation=$('activation'),library=$('library'),video=$('video');
 const preview=document.documentElement.dataset.managedPreview==='http';
-const activationURL='https://www.abbeedo.com/managed/?start=iphone';
 const ticketPattern=/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/;
 const service=preview?'https://www.abbeedo.com/api/managed/http':'/api/managed';
 const previewStorage='abbeedo-managed-http-preview';
-let access;
+const installationStorage='abbeedo-managed-iphone-installation';
+const linkedStorage='abbeedo-managed-iphone-code';
+function readStored(key,persistent){
+  try{if(persistent){const value=localStorage.getItem(key);if(value)return value;}}catch{}
+  try{return sessionStorage.getItem(key);}catch{return null;}
+}
+function storeValue(key,value,persistent){
+  if(persistent)try{if(value)localStorage.setItem(key,value);else localStorage.removeItem(key);}catch{}
+  try{if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key);}catch{}
+}
+let access,installation,linkedCode,claim;
 if(preview){
-  const candidate=new URLSearchParams(location.hash.slice(1)).get('access');
+  const params=new URLSearchParams(location.hash.slice(1));
+  const candidate=params.get('access')||readStored(previewStorage,false);
   if(location.hash)history.replaceState(null,'',location.pathname);
-  try{
-    access=candidate||sessionStorage.getItem(previewStorage);
-    if(candidate)sessionStorage.setItem(previewStorage,candidate);
-  }catch{access=candidate;}
-  if(!ticketPattern.test(access||''))access=undefined;
+  if(ticketPattern.test(candidate||'')){
+    access=candidate;
+    storeValue(previewStorage,access,false);
+  }
+  if(ticketPattern.test(params.get('claim')||''))claim=params.get('claim');
+  installation=readStored(installationStorage,true);
+  if(!/^[a-f0-9]{64}$/.test(installation||'')){
+    const bytes=crypto.getRandomValues(new Uint8Array(32));
+    installation=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+    storeValue(installationStorage,installation,true);
+  }
+  linkedCode=readStored(linkedStorage,true);
   video.crossOrigin='anonymous';
-
 }
 let session, poll, lease, controller, kind='live', series=null, items=[], visible=60, installPrompt;
 let catalogLoaded=false;
-let returningToActivation=false;
 const say=(id,text)=>{$(id).textContent=text;};
 function api(path,options={}){
   return fetch(service+path,preview
-    ?{...options,credentials:'omit',redirect:'error',headers:{Authorization:'Bearer '+access}}
+    ?{...options,credentials:'omit',redirect:'error',headers:options.headers||{Authorization:'Bearer '+access}}
     :options);
 }
-function renewAccess(){
-  if(returningToActivation)return;
-  clearTimeout(poll);
+function forgetPlayback(){
   access=undefined;
-  locked('جارٍ التحقق من تفعيل جهازك…');
-  $('preview-entry').hidden=false;
-  try{
-    sessionStorage.removeItem(previewStorage);
-    // Stop a navigation loop if the browser cannot retain a valid grant.
-    const last=Number(sessionStorage.getItem(previewStorage+'-renewed'));
-    if(Date.now()-last<15000)return;
-    sessionStorage.setItem(previewStorage+'-renewed',String(Date.now()));
-  }catch{}
-  returningToActivation=true;
-  location.replace(activationURL);
+  storeValue(previewStorage,'',false);
+}
+async function customerSession(){
+  const options={cache:'no-store',signal:AbortSignal.timeout(8500)};
+  if(claim||!access){
+    const headers={Authorization:'Device '+installation};
+    if(claim)headers['X-Device-Claim']=claim;
+    else if(linkedCode)headers['X-Device-Code']=linkedCode;
+    const response=await api('/device',{...options,method:'POST',headers});
+    if(response.ok){
+      const state=await response.json();
+      if(!/^[A-F0-9]{16}$/.test(state.code))throw Error('device');
+      if(claim){linkedCode=state.code;storeValue(linkedStorage,linkedCode,true);claim=undefined;}
+      forgetPlayback();
+      if(state.status==='active'){
+        if(!ticketPattern.test(state.access||''))throw Error('access');
+        access=state.access;
+      }
+      return state;
+    }
+    if(response.status!==403||(!claim&&!linkedCode))throw Error('device');
+    if(claim)claim=undefined;
+    else{linkedCode=undefined;storeValue(linkedStorage,'',true);}
+    return customerSession();
+  }
+  const response=await api('/session?client=1',options);
+  if(response.ok){
+    const state=await response.json();
+    if(!state.renew&&state.status==='active')return state;
+  }else if(![403,410].includes(response.status))throw Error('session');
+  forgetPlayback();
+  return customerSession();
 }
 const player=createPlayer({video,onStatus:message=>say('playback-status',message),onError:error=>say('playback-status',error.message)});
 player.configure({nativeFallback:false,buffer:'stable',language:'ar'});
@@ -72,24 +106,14 @@ function deviceMessage(state){
 }
 async function check(){
   if($('check').disabled)return;
-  if(!access){renewAccess();return;}
   clearTimeout(poll);
   $('check').disabled=true;
   try{
-    const response=await api('/session?client=1',{method:'GET',cache:'no-store',signal:AbortSignal.timeout(8500)});
-    if([403,410].includes(response.status)){renewAccess();return;}
-    if(!response.ok)throw Error('session');
-    const next=await response.json();
+    const next=await customerSession();
     if(!/^[A-F0-9]{16}$/.test(next.code))throw Error('session');
     $('code').textContent=next.code.match(/.{4}/g).join(' ');
-    if(next.renew){
-      try{sessionStorage.removeItem(previewStorage+'-renewed');}catch{}
-      renewAccess();return;
-    }
-    try{sessionStorage.removeItem(previewStorage+'-renewed');}catch{}
-    $('preview-entry').hidden=true;
     $('copy').hidden=false;
-    const changed=next.revision!==session?.revision;
+    const changed=next.code!==session?.code||next.revision!==session?.revision;
     session=next;
     if(next.status!=='active'){locked(deviceMessage(next.status));return;}
     if(changed){stop();series=null;kind='live';catalogLoaded=false;}
@@ -97,8 +121,8 @@ async function check(){
     const remaining=next.endsAt?next.endsAt-next.serverNow:30000;
     if(remaining<=0){locked(deviceMessage('expired'));return;}
     lease=setTimeout(()=>{
-      if(next.endsAt&&remaining<=30000)renewAccess();
-      else locked('تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
+      locked(next.endsAt&&remaining<=30000?deviceMessage('expired'):'تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
+      if(next.endsAt&&remaining<=30000){forgetPlayback();void check();}
     },Math.min(remaining,30000));
     activation.hidden=true;
     library.hidden=false;
@@ -110,7 +134,7 @@ async function check(){
     if(!session||library.hidden)locked('تعذّر الاتصال بخدمة التفعيل. تحقق من الإنترنت وأعد المحاولة.');
   }finally{
     $('check').disabled=false;
-    if(!document.hidden&&access&&!returningToActivation)poll=setTimeout(check,session?.status==='active'?10000:12000);
+    if(!document.hidden)poll=setTimeout(check,session?.status==='active'?10000:12000);
   }
 }
 function render(){
@@ -217,13 +241,14 @@ async function openHttpPreview(){
   link.removeAttribute('href');
   say('http-preview-status','جارٍ فتح صفحة العميل على نطاق الآيفون…');
   try{
-    const response=await api('/entry',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
+    const fromOldShell=new URLSearchParams(location.search).get('test')==='http';
+    const response=await api(fromOldShell?'/entry':'/entry?client=2',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
     if(!response.ok)throw Error('preview');
     const {url}=await response.json(),destination=new URL(url);
     const ticket=new URLSearchParams(destination.hash.slice(1)).get('access');
     if(destination.origin!=='http://iphone.abbeedo.com'||destination.pathname!=='/managed/'||
        destination.search||destination.username||destination.password||
-       !ticketPattern.test(ticket||''))throw Error('preview');
+       (destination.hash&&!ticketPattern.test(ticket||'')))throw Error('preview');
     if($('handoff').hidden)return;
     link.href=destination.href;
     link.hidden=false;
@@ -238,6 +263,12 @@ $('install-note').hidden=preview||!!installed||!appleMobile;
 if(!preview&&'serviceWorker'in navigator)void navigator.serviceWorker.register('/managed/sw.js').catch(()=>{});
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('install').hidden=false;});
 $('install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('install').hidden=true;};
+window.addEventListener('storage',event=>{
+  if(preview&&event.key===installationStorage&&event.newValue&&event.newValue!==installation){
+    forgetPlayback();
+    location.reload();
+  }
+});
 document.addEventListener('visibilitychange',()=>{
   clearTimeout(poll);
   if(preview&&!document.hidden&&!$('check').disabled)void check();

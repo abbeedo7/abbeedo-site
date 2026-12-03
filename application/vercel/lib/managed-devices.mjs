@@ -12,6 +12,7 @@ const previewDuration=10*60*1000;
 // Bound an HTTP viewing grant even for an assignment with no expiry.
 const clientGrantDuration=4*60*60*1000;
 const previewContext=new TextEncoder().encode('abbeedo managed http preview v1');
+const claimContext=new TextEncoder().encode('abbeedo iphone device claim v1');
 const previewCors={
   'Access-Control-Allow-Origin':httpOrigin,'Access-Control-Expose-Headers':'Accept-Ranges, Content-Range',
   'Vary':'Origin',
@@ -67,21 +68,28 @@ async function open(row,env){
   const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(row.secret.iv),additionalData:context(row)},await encryptionKey(env),unpack(row.secret.body));
   return JSON.parse(decoder.decode(data));
 }
-async function previewLink(device,env,duration=previewDuration){
-  const expiresAt=Math.min(device.endsAt??Infinity,Date.now()+duration);
+async function encodeTicket(data,env,purpose){
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const bytes=utf8.encode(JSON.stringify({code:device.code,revision:device.revision,expiresAt}));
-  const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:previewContext},await encryptionKey(env),bytes);
-  return httpOrigin+'/managed/#access='+pack(iv)+'.'+pack(body);
+  const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:purpose},await encryptionKey(env),utf8.encode(JSON.stringify(data)));
+  return pack(iv)+'.'+pack(body);
 }
-async function previewAccess(value,env){
+async function decodeTicket(value,env,purpose){
   if(!/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(value||''))fail(403,'PREVIEW');
   const [iv,body]=value.split('.');
-  let ticket;
   try{
-    const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:previewContext},await encryptionKey(env),unpack(body));
-    ticket=JSON.parse(decoder.decode(bytes));
+    const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:purpose},await encryptionKey(env),unpack(body));
+    return JSON.parse(decoder.decode(bytes));
   }catch(error){if(error?.status===503)throw error;fail(403,'PREVIEW');}
+}
+async function playbackTicket(device,env,duration){
+  const expiresAt=Math.min(device.endsAt??Infinity,Date.now()+duration);
+  return encodeTicket({code:device.code,revision:device.revision,expiresAt},env,previewContext);
+}
+async function previewLink(device,env,duration=previewDuration){
+  return httpOrigin+'/managed/#access='+await playbackTicket(device,env,duration);
+}
+async function previewAccess(value,env){
+  const ticket=await decodeTicket(value,env,previewContext);
   if(!ticket||!codePattern.test(ticket.code)||!Number.isSafeInteger(ticket.expiresAt)||ticket.expiresAt<=Date.now())fail(410,'PREVIEW');
   // A device without an active assignment can only read its activation status.
   if(ticket.revision===null)return {code:ticket.code,expiresAt:ticket.expiresAt};
@@ -140,16 +148,17 @@ async function adminRoute(request,env,url){
   const previous=await readRecord(env,code);
   if(request.method==='DELETE'){
     if(!previous||!previous.row.secret)return json({ok:true});
-    const {name,assignedAt,minutes,endsAt}=previous.row;
+    const {name,assignedAt,minutes,endsAt,iphoneInstall}=previous.row;
     // Conditional replacement removes the ciphertext and invalidates all assets
     // for this assignment without overwriting a concurrent reassignment.
-    if(!await writeRecord(env,{code,name,assignedAt,minutes,endsAt,revision:crypto.randomUUID()},previous))fail(409,'CONFLICT');
+    if(!await writeRecord(env,{code,name,assignedAt,minutes,endsAt,iphoneInstall,revision:crypto.randomUUID()},previous))fail(409,'CONFLICT');
     return json({ok:true});
   }
   if(request.method!=='PUT')fail(405,'METHOD');
   const input=await readInput(request,['name','server','username','password','minutes']);
   if(![0,20,60].includes(input.minutes))fail(400,'INPUT');
   const row={code,name:field(input.name,100),assignedAt:Date.now(),minutes:input.minutes,endsAt:null,revision:crypto.randomUUID()};
+  if(previous?.row.iphoneInstall)row.iphoneInstall=previous.row.iphoneInstall;
   row.secret=await seal(accountFrom(input,env,url.origin),row,env);
   if(!await writeRecord(env,row,previous))fail(409,'CONFLICT');
   return json(publicRecord(row));
@@ -159,8 +168,7 @@ async function liveRecord(env,code){
   if(recordStatus(result?.row)!=='active'||result.row.minutes&&result.row.endsAt===null)fail(410,'INACTIVE');
   return result.row;
 }
-async function deviceSession(request,env,openClient=false){
-  const current=cookieValue(request),secret=current||randomSecret(),code=await deviceCode(secret);
+async function deviceState(code,env){
   let result=await readRecord(env,code);
   if(result?.row.secret&&result.row.minutes&&result.row.endsAt===null){
     const next={...result.row,endsAt:Date.now()+result.row.minutes*60000};
@@ -168,9 +176,20 @@ async function deviceSession(request,env,openClient=false){
     else result=await readRecord(env,code);
   }
   const row=result?.row;
-  const state={code,status:recordStatus(row),endsAt:row?.endsAt??null,revision:row?.revision??null,serverNow:Date.now()};
+  return {code,status:recordStatus(row),endsAt:row?.endsAt??null,revision:row?.revision??null,serverNow:Date.now()};
+}
+async function deviceSession(request,env,openClient=false){
+  const current=cookieValue(request),secret=current||randomSecret(),code=await deviceCode(secret);
+  const state=await deviceState(code,env);
   const grant=state.status==='active'?state:{code,revision:null};
   const body=openClient?{url:await previewLink(grant,env,clientGrantDuration)}:state;
+  if(openClient&&new URL(request.url).search==='?client=2'){
+    if(state.status==='active'){
+      // Hand off only a short-lived, revision-bound claim to the existing assignment.
+      const claim=await encodeTicket({code,revision:state.revision,expiresAt:Date.now()+90000},env,claimContext);
+      body.url+='&claim='+claim;
+    }else body.url=httpOrigin+'/managed/';
+  }
   return json(body,200,current?{}:{'Set-Cookie':cookie+'='+secret+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000'});
 }
 function textFor(value,account){
@@ -247,13 +266,39 @@ async function mediaRoute(request,env,url,row,preview){
   });
 }
 
+async function iphoneDeviceSession(request,env){
+  const match=/^Device ([0-9a-f]{64})$/.exec(request.headers.get('authorization')||'');
+  if(!match)fail(403,'DEVICE');
+  // Never accept a public activation code, an old cookie or a playback ticket as an installation identity.
+  const code=await deviceCode('iphone installation v1\0'+match[1]);
+  const claim=request.headers.get('x-device-claim'),linked=request.headers.get('x-device-code');
+  let assigned=code;
+  if(claim){
+    const ticket=await decodeTicket(claim,env,claimContext);
+    if(!codePattern.test(ticket.code)||!Number.isSafeInteger(ticket.expiresAt)||ticket.expiresAt<=Date.now())fail(403,'DEVICE');
+    const record=await readRecord(env,ticket.code);
+    if(recordStatus(record?.row)!=='active'||record.row.revision!==ticket.revision)fail(403,'DEVICE');
+    if(record.row.iphoneInstall&&record.row.iphoneInstall!==code)fail(403,'DEVICE');
+    if(!record.row.iphoneInstall&&!await writeRecord(env,{...record.row,iphoneInstall:code},record))fail(409,'CONFLICT');
+    assigned=ticket.code;
+  }else if(linked){
+    if(!codePattern.test(linked)||(await readRecord(env,linked))?.row.iphoneInstall!==code)fail(403,'DEVICE');
+    assigned=linked;
+  }
+  const state=await deviceState(assigned,env);
+  if(state.status==='active')state.access=await playbackTicket(state,env,clientGrantDuration);
+  return json(state);
+}
+
 async function httpPreviewRoute(request,env,url){
   const method=request.method,media=url.pathname.startsWith(httpApi+'/media/');
-  const allowed=media?['GET','HEAD']:['GET'];
+  const registration=url.pathname===httpApi+'/device'&&!url.search;
+  const allowed=registration?['POST']:media?['GET','HEAD']:['GET'];
   if(method==='OPTIONS'&&allowed.includes(request.headers.get('access-control-request-method'))){
-    return new Response(null,{status:204,headers:{...headers,...previewCors,'Access-Control-Allow-Methods':allowed.join(', '),'Access-Control-Allow-Headers':'Authorization, Range'}});
+    return new Response(null,{status:204,headers:{...headers,...previewCors,'Access-Control-Allow-Methods':allowed.join(', '),'Access-Control-Allow-Headers':registration?'Authorization, X-Device-Code, X-Device-Claim':'Authorization, Range'}});
   }
   if(!allowed.includes(method))fail(405,'METHOD');
+  if(registration)return iphoneDeviceSession(request,env);
   const value=media?url.searchParams.get('access'):(request.headers.get('authorization')||'').replace(/^Bearer /,'');
   const sessionRoute=url.pathname===httpApi+'/session'&&(!url.search||url.search==='?client=1');
   const {row,expiresAt,code}=await previewAccess(value,env);
@@ -287,7 +332,7 @@ export async function managedDevices(request,env){
     if(preview)return withPreviewCors(await httpPreviewRoute(request,env,url));
     if(url.pathname.startsWith('/api/admin/managed-devices'))return await adminRoute(request,env,url);
     if(url.pathname===api+'/session'&&request.method==='POST'&&!url.search)return await deviceSession(request,env);
-    if(url.pathname===api+'/entry'&&request.method==='POST'&&!url.search)return await deviceSession(request,env,true);
+    if(url.pathname===api+'/entry'&&request.method==='POST'&&(!url.search||url.search==='?client=2'))return await deviceSession(request,env,true);
     const secret=cookieValue(request);
     if(!secret)fail(403,'DEVICE');
     const row=await liveRecord(env,await deviceCode(secret));
