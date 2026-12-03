@@ -32,14 +32,18 @@
       <p id="preview-entry" hidden><a href="https://www.abbeedo.com/managed/?test=http">ابدأ التجربة من تفعيل جهازك الحالي</a></p>
       <p id="install-note" class="subtle" hidden>من قائمة المشاركة اختر «إضافة إلى الشاشة الرئيسية»، ثم افتح الأيقونة وأرسل الرمز الظاهر فيها.</p>
     </section>
+    <section id="handoff" class="panel" hidden aria-label="تجربة الآيفون">
+      <p id="http-preview-status" role="status"></p>
+      <a id="http-preview-open" hidden>فتح صفحة الآيفون</a>
+      <button id="http-preview" type="button">إعادة المحاولة</button>
+    </section>
     <section id="library" hidden>
-      <button id="http-preview" type="button" hidden>جرّب عنوان الآيفون عبر HTTP</button>
-      <p id="http-preview-status" role="status" hidden></p>
       <div class="tabs" aria-label="المكتبة">
         <button type="button" data-kind="live" aria-pressed="true">البث المباشر</button>
         <button type="button" data-kind="movie" aria-pressed="false">الأفلام</button>
         <button type="button" data-kind="series" aria-pressed="false">المسلسلات</button>
       </div>
+      <p id="iphone-test-entry" hidden><a href="/managed/?test=http">تجربة التشغيل على صفحة الآيفون</a></p>
       <section id="player" class="panel" aria-label="المشغّل" hidden>
         <div class="line"><h2 id="playing"></h2><button id="stop" type="button">إغلاق المشغّل</button></div>
         <video id="video" controls playsinline controlslist="nodownload noremoteplayback" preload="none"></video>

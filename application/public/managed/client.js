@@ -22,6 +22,7 @@ if(preview){
 }
 let session, poll, lease, controller, kind='live', series=null, items=[], visible=60, installPrompt;
 let catalogLoaded=false;
+let previewAttempted=false;
 const say=(id,text)=>{$(id).textContent=text;};
 function api(path,options={}){
   return fetch(service+path,preview
@@ -50,12 +51,19 @@ function locked(message){
   stop();
   $('items').replaceChildren();
   library.hidden=true;
+  if(offerPreview){
+    previewAttempted=false;
+    $('handoff').hidden=true;
+    $('http-preview-open').removeAttribute('href');
+    $('http-preview-open').hidden=true;
+  }
   activation.hidden=false;
   say('activation-message',message);
 }
 function deviceMessage(state){
   if(state==='revoked')return 'تم سحب الاشتراك من هذا الجهاز. تواصل مع صاحب الاشتراك لإعادة التفعيل.';
   if(state==='expired')return 'انتهت صلاحية المشاهدة على هذا الجهاز.';
+  if(offerPreview)return 'افتح رابط التجربة من المتصفح المفعّل على هذا الجهاز، أو أرسل الرمز الظاهر هنا لصاحب الاشتراك لتفعيله.';
   return 'أرسل رمز الجهاز لصاحب الاشتراك عشان يفعّله لك.';
 }
 async function check(){
@@ -83,8 +91,15 @@ async function check(){
       else locked(next.endsAt&&remaining<=30000?deviceMessage('expired'):'تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
     },Math.min(remaining,30000));
     activation.hidden=true;
+    if(offerPreview){
+      $('handoff').hidden=false;
+      if(!previewAttempted){
+        previewAttempted=true;
+        void openHttpPreview();
+      }
+      return;
+    }
     library.hidden=false;
-    $('http-preview').hidden=!offerPreview;
     if(!catalogLoaded){
       catalogLoaded=true;
       void load();
@@ -191,26 +206,34 @@ $('copy').onclick=async()=>{
     say('activation-message','تم نسخ رمز الجهاز.');
   }catch{say('activation-message','حدّد الرمز أعلاه وانسخه.');}
 };
-$('http-preview').onclick=async()=>{
-  if(!offerPreview||session?.status!=='active')return;
+$('http-preview').onclick=openHttpPreview;
+async function openHttpPreview(){
+  if(!offerPreview||session?.status!=='active'||$('http-preview').disabled)return;
   $('http-preview').disabled=true;
-  $('http-preview-status').hidden=false;
+  const link=$('http-preview-open');
+  link.hidden=true;
+  link.removeAttribute('href');
   say('http-preview-status','جارٍ تجهيز رابط التجربة…');
   try{
-    const response=await api('/http-link',{method:'POST',cache:'no-store'});
+    const response=await api('/http-link',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
     if(!response.ok)throw Error('preview');
     const {url}=await response.json(),destination=new URL(url);
     const ticket=new URLSearchParams(destination.hash.slice(1)).get('access');
     if(destination.origin!=='http://iphone.abbeedo.com'||destination.pathname!=='/managed/'||
        destination.search||destination.username||destination.password||
        !/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(ticket||''))throw Error('preview');
-    stop();
-    location.assign(destination.href);
+    if($('handoff').hidden)return;
+    link.href=destination.href;
+    link.hidden=false;
+    say('http-preview-status','جارٍ فتح صفحة الآيفون. إذا بقيت هنا، اضغط «فتح صفحة الآيفون».');
+    location.replace(destination.href);
   }catch{say('http-preview-status','تعذّر تجهيز رابط التجربة. أعد المحاولة.');}
   finally{$('http-preview').disabled=false;}
-};
+}
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-$('install-note').hidden=preview||!!installed||!/iPhone|iPad|iPod/i.test(navigator.userAgent);
+const appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+$('iphone-test-entry').hidden=preview||!appleMobile;
+$('install-note').hidden=preview||!!installed||!appleMobile;
 if(!preview&&'serviceWorker'in navigator)void navigator.serviceWorker.register('/managed/sw.js').catch(()=>{});
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('install').hidden=false;});
 $('install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('install').hidden=true;};
