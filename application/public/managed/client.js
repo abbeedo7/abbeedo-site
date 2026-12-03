@@ -4,7 +4,8 @@ const $=id=>document.getElementById(id);
 const labels={live:'البث المباشر',movie:'الأفلام',series:'المسلسلات'};
 const activation=$('activation'),library=$('library'),video=$('video');
 const preview=document.documentElement.dataset.managedPreview==='http';
-const offerPreview=!preview&&new URLSearchParams(location.search).get('test')==='http';
+const activationURL='https://www.abbeedo.com/managed/?start=iphone';
+const ticketPattern=/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/;
 const service=preview?'https://www.abbeedo.com/api/managed/http':'/api/managed';
 const previewStorage='abbeedo-managed-http-preview';
 let access;
@@ -15,24 +16,34 @@ if(preview){
     access=candidate||sessionStorage.getItem(previewStorage);
     if(candidate)sessionStorage.setItem(previewStorage,candidate);
   }catch{access=candidate;}
-  if(!/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(access||''))access=undefined;
+  if(!ticketPattern.test(access||''))access=undefined;
   video.crossOrigin='anonymous';
-  $('check').hidden=true;
-  $('preview-entry').hidden=false;
+
 }
 let session, poll, lease, controller, kind='live', series=null, items=[], visible=60, installPrompt;
 let catalogLoaded=false;
-let previewAttempted=false;
+let returningToActivation=false;
 const say=(id,text)=>{$(id).textContent=text;};
 function api(path,options={}){
   return fetch(service+path,preview
     ?{...options,credentials:'omit',redirect:'error',headers:{Authorization:'Bearer '+access}}
     :options);
 }
-function closePreview(){
+function renewAccess(){
+  if(returningToActivation)return;
+  clearTimeout(poll);
   access=undefined;
-  try{sessionStorage.removeItem(previewStorage);}catch{}
-  locked('انتهت تجربة HTTP. افتح رابط تجربة جديد من صفحة العملاء.');
+  locked('جارٍ التحقق من تفعيل جهازك…');
+  $('preview-entry').hidden=false;
+  try{
+    sessionStorage.removeItem(previewStorage);
+    // Stop a navigation loop if the browser cannot retain a valid grant.
+    const last=Number(sessionStorage.getItem(previewStorage+'-renewed'));
+    if(Date.now()-last<15000)return;
+    sessionStorage.setItem(previewStorage+'-renewed',String(Date.now()));
+  }catch{}
+  returningToActivation=true;
+  location.replace(activationURL);
 }
 const player=createPlayer({video,onStatus:message=>say('playback-status',message),onError:error=>say('playback-status',error.message)});
 player.configure({nativeFallback:false,buffer:'stable',language:'ar'});
@@ -51,34 +62,33 @@ function locked(message){
   stop();
   $('items').replaceChildren();
   library.hidden=true;
-  if(offerPreview){
-    previewAttempted=false;
-    $('handoff').hidden=true;
-    $('http-preview-open').removeAttribute('href');
-    $('http-preview-open').hidden=true;
-  }
   activation.hidden=false;
   say('activation-message',message);
 }
 function deviceMessage(state){
   if(state==='revoked')return 'تم سحب الاشتراك من هذا الجهاز. تواصل مع صاحب الاشتراك لإعادة التفعيل.';
   if(state==='expired')return 'انتهت صلاحية المشاهدة على هذا الجهاز.';
-  if(offerPreview)return 'افتح رابط التجربة من المتصفح المفعّل على هذا الجهاز، أو أرسل الرمز الظاهر هنا لصاحب الاشتراك لتفعيله.';
   return 'أرسل رمز الجهاز لصاحب الاشتراك عشان يفعّله لك.';
 }
 async function check(){
   if($('check').disabled)return;
-  if(preview&&!access){closePreview();return;}
+  if(!access){renewAccess();return;}
   clearTimeout(poll);
   $('check').disabled=true;
   try{
-    const response=await api('/session',{method:preview?'GET':'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
-    if(preview&&[403,410].includes(response.status)){closePreview();return;}
+    const response=await api('/session?client=1',{method:'GET',cache:'no-store',signal:AbortSignal.timeout(8500)});
+    if([403,410].includes(response.status)){renewAccess();return;}
     if(!response.ok)throw Error('session');
     const next=await response.json();
     if(!/^[A-F0-9]{16}$/.test(next.code))throw Error('session');
     $('code').textContent=next.code.match(/.{4}/g).join(' ');
-    $('copy').hidden=preview;
+    if(next.renew){
+      try{sessionStorage.removeItem(previewStorage+'-renewed');}catch{}
+      renewAccess();return;
+    }
+    try{sessionStorage.removeItem(previewStorage+'-renewed');}catch{}
+    $('preview-entry').hidden=true;
+    $('copy').hidden=false;
     const changed=next.revision!==session?.revision;
     session=next;
     if(next.status!=='active'){locked(deviceMessage(next.status));return;}
@@ -87,18 +97,10 @@ async function check(){
     const remaining=next.endsAt?next.endsAt-next.serverNow:30000;
     if(remaining<=0){locked(deviceMessage('expired'));return;}
     lease=setTimeout(()=>{
-      if(preview&&remaining<=30000)closePreview();
-      else locked(next.endsAt&&remaining<=30000?deviceMessage('expired'):'تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
+      if(next.endsAt&&remaining<=30000)renewAccess();
+      else locked('تعذّر التحقق من الاشتراك. أعد الاتصال لتستأنف المشاهدة.');
     },Math.min(remaining,30000));
     activation.hidden=true;
-    if(offerPreview){
-      $('handoff').hidden=false;
-      if(!previewAttempted){
-        previewAttempted=true;
-        void openHttpPreview();
-      }
-      return;
-    }
     library.hidden=false;
     if(!catalogLoaded){
       catalogLoaded=true;
@@ -108,7 +110,7 @@ async function check(){
     if(!session||library.hidden)locked('تعذّر الاتصال بخدمة التفعيل. تحقق من الإنترنت وأعد المحاولة.');
   }finally{
     $('check').disabled=false;
-    if(!document.hidden&&(!preview||access))poll=setTimeout(check,session?.status==='active'?10000:12000);
+    if(!document.hidden&&access&&!returningToActivation)poll=setTimeout(check,session?.status==='active'?10000:12000);
   }
 }
 function render(){
@@ -208,37 +210,41 @@ $('copy').onclick=async()=>{
 };
 $('http-preview').onclick=openHttpPreview;
 async function openHttpPreview(){
-  if(!offerPreview||session?.status!=='active'||$('http-preview').disabled)return;
+  if(preview||$('http-preview').disabled)return;
   $('http-preview').disabled=true;
   const link=$('http-preview-open');
   link.hidden=true;
   link.removeAttribute('href');
-  say('http-preview-status','جارٍ تجهيز رابط التجربة…');
+  say('http-preview-status','جارٍ فتح صفحة العميل على نطاق الآيفون…');
   try{
-    const response=await api('/http-link',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
+    const response=await api('/entry',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(8500)});
     if(!response.ok)throw Error('preview');
     const {url}=await response.json(),destination=new URL(url);
     const ticket=new URLSearchParams(destination.hash.slice(1)).get('access');
     if(destination.origin!=='http://iphone.abbeedo.com'||destination.pathname!=='/managed/'||
        destination.search||destination.username||destination.password||
-       !/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,512}$/.test(ticket||''))throw Error('preview');
+       !ticketPattern.test(ticket||''))throw Error('preview');
     if($('handoff').hidden)return;
     link.href=destination.href;
     link.hidden=false;
     say('http-preview-status','جارٍ فتح صفحة الآيفون. إذا بقيت هنا، اضغط «فتح صفحة الآيفون».');
     location.replace(destination.href);
-  }catch{say('http-preview-status','تعذّر تجهيز رابط التجربة. أعد المحاولة.');}
+  }catch{say('http-preview-status','تعذّر فتح صفحة العميل. تحقق من الاتصال وأعد المحاولة.');}
   finally{$('http-preview').disabled=false;}
 }
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
 const appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-$('iphone-test-entry').hidden=preview||!appleMobile;
 $('install-note').hidden=preview||!!installed||!appleMobile;
 if(!preview&&'serviceWorker'in navigator)void navigator.serviceWorker.register('/managed/sw.js').catch(()=>{});
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('install').hidden=false;});
 $('install').onclick=async()=>{await installPrompt?.prompt();installPrompt=null;$('install').hidden=true;};
 document.addEventListener('visibilitychange',()=>{
   clearTimeout(poll);
-  if(!document.hidden&&!$('check').disabled)void check();
+  if(preview&&!document.hidden&&!$('check').disabled)void check();
 });
-void check();
+if(preview)void check();
+else{
+  activation.hidden=true;
+  $('handoff').hidden=false;
+  void openHttpPreview();
+}

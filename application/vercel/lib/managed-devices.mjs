@@ -9,6 +9,8 @@ const provider='http://maglobalxx.xyz:2052';
 const httpOrigin='http://iphone.abbeedo.com';
 const httpApi=api+'/http';
 const previewDuration=10*60*1000;
+// Bound an HTTP viewing grant even for an assignment with no expiry.
+const clientGrantDuration=4*60*60*1000;
 const previewContext=new TextEncoder().encode('abbeedo managed http preview v1');
 const previewCors={
   'Access-Control-Allow-Origin':httpOrigin,'Access-Control-Expose-Headers':'Accept-Ranges, Content-Range',
@@ -65,10 +67,10 @@ async function open(row,env){
   const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(row.secret.iv),additionalData:context(row)},await encryptionKey(env),unpack(row.secret.body));
   return JSON.parse(decoder.decode(data));
 }
-async function previewLink(row,env){
-  const expiresAt=Math.min(row.endsAt??Infinity,Date.now()+previewDuration);
+async function previewLink(device,env,duration=previewDuration){
+  const expiresAt=Math.min(device.endsAt??Infinity,Date.now()+duration);
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const bytes=utf8.encode(JSON.stringify({code:row.code,revision:row.revision,expiresAt}));
+  const bytes=utf8.encode(JSON.stringify({code:device.code,revision:device.revision,expiresAt}));
   const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:previewContext},await encryptionKey(env),bytes);
   return httpOrigin+'/managed/#access='+pack(iv)+'.'+pack(body);
 }
@@ -81,6 +83,8 @@ async function previewAccess(value,env){
     ticket=JSON.parse(decoder.decode(bytes));
   }catch(error){if(error?.status===503)throw error;fail(403,'PREVIEW');}
   if(!ticket||!codePattern.test(ticket.code)||!Number.isSafeInteger(ticket.expiresAt)||ticket.expiresAt<=Date.now())fail(410,'PREVIEW');
+  // A device without an active assignment can only read its activation status.
+  if(ticket.revision===null)return {code:ticket.code,expiresAt:ticket.expiresAt};
   const row=await liveRecord(env,ticket.code);
   if(row.revision!==ticket.revision)fail(410,'INACTIVE');
   return {row,expiresAt:ticket.expiresAt};
@@ -155,7 +159,7 @@ async function liveRecord(env,code){
   if(recordStatus(result?.row)!=='active'||result.row.minutes&&result.row.endsAt===null)fail(410,'INACTIVE');
   return result.row;
 }
-async function deviceSession(request,env){
+async function deviceSession(request,env,openClient=false){
   const current=cookieValue(request),secret=current||randomSecret(),code=await deviceCode(secret);
   let result=await readRecord(env,code);
   if(result?.row.secret&&result.row.minutes&&result.row.endsAt===null){
@@ -164,8 +168,10 @@ async function deviceSession(request,env){
     else result=await readRecord(env,code);
   }
   const row=result?.row;
-  return json({code,status:recordStatus(row),endsAt:row?.endsAt??null,revision:row?.revision??null,serverNow:Date.now()},
-    200,current?{}:{'Set-Cookie':cookie+'='+secret+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000'});
+  const state={code,status:recordStatus(row),endsAt:row?.endsAt??null,revision:row?.revision??null,serverNow:Date.now()};
+  const grant=state.status==='active'?state:{code,revision:null};
+  const body=openClient?{url:await previewLink(grant,env,clientGrantDuration)}:state;
+  return json(body,200,current?{}:{'Set-Cookie':cookie+'='+secret+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000'});
 }
 function textFor(value,account){
   let text=typeof value==='string'?value.slice(0,500):'';
@@ -249,9 +255,17 @@ async function httpPreviewRoute(request,env,url){
   }
   if(!allowed.includes(method))fail(405,'METHOD');
   const value=media?url.searchParams.get('access'):(request.headers.get('authorization')||'').replace(/^Bearer /,'');
-  const {row,expiresAt}=await previewAccess(value,env);
+  const sessionRoute=url.pathname===httpApi+'/session'&&(!url.search||url.search==='?client=1');
+  const {row,expiresAt,code}=await previewAccess(value,env);
+  if(!row){
+    if(!sessionRoute)fail(403,'DEVICE');
+    const record=(await readRecord(env,code))?.row;
+    const status=recordStatus(record);
+    if(status==='active'&&!url.search)fail(410,'PREVIEW');
+    return json({code,status,renew:status==='active',endsAt:null,revision:null,serverNow:Date.now()});
+  }
   if(media)return mediaRoute(request,env,url,row,{value,expiresAt});
-  if(url.pathname===httpApi+'/session'&&!url.search)
+  if(sessionRoute)
     return json({code:row.code,status:'active',endsAt:expiresAt,revision:row.revision,serverNow:Date.now()});
   if(url.pathname===httpApi+'/catalog')return catalogRoute(request,env,url,row);
   fail(404,'NOT_FOUND');
@@ -273,6 +287,7 @@ export async function managedDevices(request,env){
     if(preview)return withPreviewCors(await httpPreviewRoute(request,env,url));
     if(url.pathname.startsWith('/api/admin/managed-devices'))return await adminRoute(request,env,url);
     if(url.pathname===api+'/session'&&request.method==='POST'&&!url.search)return await deviceSession(request,env);
+    if(url.pathname===api+'/entry'&&request.method==='POST'&&!url.search)return await deviceSession(request,env,true);
     const secret=cookieValue(request);
     if(!secret)fail(403,'DEVICE');
     const row=await liveRecord(env,await deviceCode(secret));

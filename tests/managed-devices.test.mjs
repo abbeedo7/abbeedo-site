@@ -159,3 +159,46 @@ test('the iPhone HTTP preview uses a short-lived read-only capability for the ex
  await request(entry,{method:'DELETE',cookie:owner});
  assert.equal((await request(httpSession,{source:httpSite,extraHeaders:{Authorization:'Bearer '+nextTicket}})).status,410);
 });
+
+test('the iPhone customer entry preserves the device through activation, playback and revocation',async()=>{
+ const {request,login}=fixture(),source='http://iphone.abbeedo.com';
+ const bootstrap='/api/managed/entry',client='/api/managed/http';
+ const getGrant=async cookie=>{
+  const response=await request(bootstrap,{method:'POST',cookie});
+  assert.equal(response.status,200);
+  const {url}=await response.json(),link=new URL(url);
+  assert.equal(link.origin+link.pathname,source+'/managed/');
+  const ticket=new URLSearchParams(link.hash.slice(1)).get('access');
+  assert.ok(ticket);
+  return {ticket,cookie:response.headers.get('set-cookie')?.split(';')[0]||cookie,
+   auth:{source,extraHeaders:{Authorization:'Bearer '+ticket}}};
+ };
+ const status=grant=>request(client+'/session?client=1',grant.auth).then(r=>r.json());
+ assert.equal((await request(bootstrap,{method:'POST',source})).status,403);
+ const waiting=await getGrant(),other=await getGrant();
+ const first=await status(waiting);
+ assert.equal(first.status,'pending');
+ assert.notEqual((await status(other)).code,first.code);
+ const existing=await request(session,{method:'POST',cookie:waiting.cookie}).then(r=>r.json());
+ assert.equal(existing.code,first.code);
+ assert.equal((await request(client+'/catalog?kind=live',waiting.auth)).status,403);
+ const owner=await login(),assignment=admin+'/'+first.code;
+ await request(assignment,{method:'PUT',cookie:owner,body:subscription});
+ assert.equal((await status(waiting)).renew,true);
+ assert.equal((await request(client+'/session',waiting.auth)).status,410);
+ const stream=grant=>client+'/media/live/7/m3u8?access='+grant.ticket;
+ assert.equal((await request(stream(waiting),{source})).status,403);
+ const active=await getGrant(waiting.cookie),current=await status(active);
+ assert.equal(current.code,first.code);
+ assert.equal(current.status,'active');
+ assert.ok(current.endsAt-current.serverNow>19*60*1000);
+ for(const path of ['/live/7/m3u8','/movie/7/mp4','/episode/7/mp4']){
+  const media=await request(client+'/media'+path+'?access='+active.ticket,{source});
+  assert.equal(media.status,200);
+  assert.ok(!(await media.text()).includes(password));
+ }
+ assert.equal((await request(assignment,{method:'DELETE',cookie:owner})).status,200);
+ assert.equal((await request(stream(active),{source})).status,410);
+ assert.equal((await status(await getGrant(waiting.cookie))).status,'revoked');
+ assert.equal((await status(other)).status,'pending');
+});
