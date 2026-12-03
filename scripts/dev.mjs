@@ -9,6 +9,8 @@ const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://127.0.0.1');
+  if(/^\/managed(?:\/index\.html|\/)?$/.test(url.pathname)){res.writeHead(308,{Location:'http://iphone.abbeedo.com/managed/'});res.end();return;}
+  if(/^\/managed\//.test(url.pathname)||/^\/api\/managed(?:\/(?!http(?:\/|$)).*)?$/.test(url.pathname)){res.writeHead(410);res.end();return;}
   if((url.pathname==='/api/releases'||url.pathname==='/updates.json'))return releases(req,res);
   if(url.pathname==='/api/download'||url.pathname.startsWith('/downloads/'))return download(req,res);
   if(url.pathname==='/api/announcements'){res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end('{"messages":[]}');return;}

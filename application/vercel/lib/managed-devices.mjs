@@ -2,13 +2,10 @@ import {adminSession} from '../../worker/admin-auth.mjs';
 import {managedWatchMedia,watchAllowedUrl} from '../../worker/watch-party.mjs';
 import {handleOwnedClient,ownedWatchTransport} from './owned-client-relay.mjs';
 
-const api='/api/managed';
 const prefix='managed-devices/';
-const cookie='__Host-abbeedo_managed';
 const provider='http://maglobalxx.xyz:2052';
 const httpOrigin='http://iphone.abbeedo.com';
-const httpApi=api+'/http';
-const previewDuration=10*60*1000;
+const httpApi='/api/managed/http';
 // Bound an HTTP viewing grant even for an assignment with no expiry.
 const clientGrantDuration=4*60*60*1000;
 const previewContext=new TextEncoder().encode('abbeedo managed http preview v1');
@@ -24,7 +21,6 @@ const extensions=new Set(['ts','m3u8','mp4','m4v','mov','mkv','webm','flv','avi'
 const sections=new Set(['live','movie','series']);
 const playbackKinds=new Set(['live','movie','episode']);
 const validId=value=>typeof value==='string'&&/^\d{1,15}$/.test(value);
-const randomSecret=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 const keyFor=code=>prefix+code+'.json';
 const hex=bytes=>Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
 const json=(value,status=200,extra={})=>Response.json(value,{status,headers:{...headers,...extra}});
@@ -44,9 +40,6 @@ async function writeRecord(env,row,previous){
     httpMetadata:{contentType:'application/json'},
     onlyIf:previous?{etagMatches:previous.etag}:{etagDoesNotMatch:'*'},
   });
-}
-function cookieValue(request){
-  return /(?:^|;\s*)__Host-abbeedo_managed=([a-f0-9]{64})(?:;|$)/.exec(request.headers.get('cookie')||'')?.[1];
 }
 async function deviceCode(secret){
   return hex(await crypto.subtle.digest('SHA-256',utf8.encode(secret))).slice(0,16).toUpperCase();
@@ -84,9 +77,6 @@ async function decodeTicket(value,env,purpose){
 async function playbackTicket(device,env,duration){
   const expiresAt=Math.min(device.endsAt??Infinity,Date.now()+duration);
   return encodeTicket({code:device.code,revision:device.revision,expiresAt},env,previewContext);
-}
-async function previewLink(device,env,duration=previewDuration){
-  return httpOrigin+'/managed/#access='+await playbackTicket(device,env,duration);
 }
 async function previewAccess(value,env){
   const ticket=await decodeTicket(value,env,previewContext);
@@ -178,20 +168,6 @@ async function deviceState(code,env){
   const row=result?.row;
   return {code,status:recordStatus(row),endsAt:row?.endsAt??null,revision:row?.revision??null,serverNow:Date.now()};
 }
-async function deviceSession(request,env,openClient=false){
-  const current=cookieValue(request),secret=current||randomSecret(),code=await deviceCode(secret);
-  const state=await deviceState(code,env);
-  const grant=state.status==='active'?state:{code,revision:null};
-  const body=openClient?{url:await previewLink(grant,env,clientGrantDuration)}:state;
-  if(openClient&&new URL(request.url).search==='?client=2'){
-    if(state.status==='active'){
-      // Hand off only a short-lived, revision-bound claim to the existing assignment.
-      const claim=await encodeTicket({code,revision:state.revision,expiresAt:Date.now()+90000},env,claimContext);
-      body.url+='&claim='+claim;
-    }else body.url=httpOrigin+'/managed/';
-  }
-  return json(body,200,current?{}:{'Set-Cookie':cookie+'='+secret+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000'});
-}
 function textFor(value,account){
   let text=typeof value==='string'?value.slice(0,500):'';
   for(const secret of [account.username,account.password]){
@@ -245,9 +221,9 @@ async function catalogRoute(request,env,url,row){
   if(!response.headers.get('content-type')?.startsWith('application/x-ndjson'))fail(502,'CATALOG');
   return cleanCatalog(response,kind,account);
 }
-async function mediaRoute(request,env,url,row,preview){
-  const match=/^\/api\/managed(?:\/http)?\/media\/(live|movie|episode)\/(\d{1,15})\/([a-z0-9]{2,8})$/.exec(url.pathname);
-  if(!match||!playbackKinds.has(match[1])||!extensions.has(match[3])||url.searchParams.size!==(url.searchParams.has('t')?1:0)+(preview?1:0)||
+async function mediaRoute(request,env,url,row,grant){
+  const match=/^\/api\/managed\/http\/media\/(live|movie|episode)\/(\d{1,15})\/([a-z0-9]{2,8})$/.exec(url.pathname);
+  if(!match||!playbackKinds.has(match[1])||!extensions.has(match[3])||url.searchParams.size!==(url.searchParams.has('t')?1:0)+1||
     url.searchParams.getAll('t').length>1)fail(400,'INPUT');
   const [,kind,id,extension]=match;
   if(kind==='live'&&!['ts','m3u8'].includes(extension))fail(400,'INPUT');
@@ -260,8 +236,8 @@ async function mediaRoute(request,env,url,row,preview){
   }
   return managedWatchMedia(request,{...env,WATCH_FALLBACK:ownedWatchTransport(env)},{
     id:row.revision+':'+kind+':'+id+':'+extension,kind,source,
-    endsAt:preview?.expiresAt??row.endsAt??Number.MAX_SAFE_INTEGER,
-    assetPath:url.pathname+(preview?'?access='+encodeURIComponent(preview.value):''),
+    endsAt:grant.expiresAt,
+    assetPath:url.pathname+'?access='+encodeURIComponent(grant.value),
     async check(){if((await liveRecord(env,row.code)).revision!==row.revision)fail(410,'INACTIVE');},
   });
 }
@@ -325,25 +301,17 @@ export async function managedDevices(request,env){
   const url=new URL(request.url),origin=request.headers.get('origin');
   const mutation=!['GET','HEAD'].includes(request.method);
   const preview=url.pathname.startsWith(httpApi+'/');
+  if(!preview&&url.pathname.startsWith('/api/managed/'))return json({code:'GONE'},410);
   if(preview?origin!==httpOrigin:((mutation||origin)&&origin!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))
     return json({error:'الطلب غير مسموح.'},403);
   if(!env.BUCKET)return json({error:'خدمة الأجهزة غير متاحة الآن.'},503,preview?previewCors:{});
   try{
     if(preview)return withPreviewCors(await httpPreviewRoute(request,env,url));
-    if(url.pathname.startsWith('/api/admin/managed-devices'))return await adminRoute(request,env,url);
-    if(url.pathname===api+'/session'&&request.method==='POST'&&!url.search)return await deviceSession(request,env);
-    if(url.pathname===api+'/entry'&&request.method==='POST'&&(!url.search||url.search==='?client=2'))return await deviceSession(request,env,true);
-    const secret=cookieValue(request);
-    if(!secret)fail(403,'DEVICE');
-    const row=await liveRecord(env,await deviceCode(secret));
-    if(url.pathname===api+'/http-link'&&request.method==='POST'&&!url.search)return json({url:await previewLink(row,env)});
-    if(url.pathname===api+'/catalog'&&request.method==='GET')return await catalogRoute(request,env,url,row);
-    if(url.pathname.startsWith(api+'/media/')&&['GET','HEAD'].includes(request.method))return await mediaRoute(request,env,url,row);
-    fail(404,'NOT_FOUND');
+    return await adminRoute(request,env,url);
   }catch(error){
     const status=Number.isInteger(error?.status)?error.status:503;
     const messages={ADMIN:'سجّل دخول الإدارة أولًا.',DEVICE:'افتح شاشة تفعيل الجهاز أولًا.',INACTIVE:'تم إيقاف اشتراك هذا الجهاز.',
-      PREVIEW:'انتهت تجربة HTTP. افتح رابط تجربة جديد من صفحة العملاء.',CONFLICT:'تغيّر الاشتراك أثناء العملية. حدّث البيانات وحاول مرة أخرى.',INPUT:'تحقق من الحقول المطلوبة.',SOURCE_HOST:'هذا السيرفر غير مفعّل في أبوناصر TV.',
+      PREVIEW:'انتهت صلاحية المشاهدة. أعد التحقق من تفعيل الجهاز.',CONFLICT:'تغيّر الاشتراك أثناء العملية. حدّث البيانات وحاول مرة أخرى.',INPUT:'تحقق من الحقول المطلوبة.',SOURCE_HOST:'هذا السيرفر غير مفعّل في أبوناصر TV.',
       SOURCE_URL:'عنوان خادم الاشتراك غير صالح.',CATALOG:'تعذّر تحميل قائمة المحتوى من المزود.',MEDIA:'تعذّر تشغيل الفيديو من المصدر.'};
     const upstreamStatus=Number.isInteger(error?.upstreamStatus)?error.upstreamStatus:undefined;
     return json({error:messages[error?.code]||'تعذّر إكمال الطلب.',code:error?.code||'UNAVAILABLE',...(upstreamStatus?{upstreamStatus}:{})},upstreamStatus===459?459:status,preview?previewCors:{});

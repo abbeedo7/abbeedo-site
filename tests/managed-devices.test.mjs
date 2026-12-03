@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,pbkdf2Sync} from 'node:crypto';
+import {pbkdf2Sync} from 'node:crypto';
 import {routeAPI} from '../application/vercel/lib/api-router.mjs';
 
 const origin='https://www.abbeedo.com';
 const user='managed-fixture-user',password='managed-fixture-secret';
 const adminPassword='fixture-admin-secret',adminEmail='owner@example.test',salt='1a2b3c4d';
-const admin='/api/admin/managed-devices',session='/api/managed/session';
-const media='/api/managed/media/live/7/m3u8';
+const admin='/api/admin/managed-devices';
 const subscription={name:'عميل تجريبي',server:'',username:user,password,minutes:20};
 
 function fixture(){
@@ -47,160 +46,58 @@ function fixture(){
   ...(body?{body:JSON.stringify(body)}:{}),
  }),env);
  const cookie=response=>response.headers.get('set-cookie').split(';')[0];
- const activate=async()=>{
-  const response=await request(session,{method:'POST'});
-  const data=await response.json();
-  assert.equal(data.status,'pending');
-  return {code:data.code,device:cookie(response)};
- };
  const login=async()=>{
   const response=await request('/api/admin/login',{method:'POST',body:{email:adminEmail,password:adminPassword}});
   assert.equal(response.status,200);
   return cookie(response);
  };
- return {rows,request,activate,login};
+ return {rows,request,login};
 }
-test('a managed subscription is encrypted at rest and only the assigned browser can play or load it',async()=>{
- const {rows,request,activate,login}=fixture();
- const {code,device}=await activate();
- const {device:other}=await activate(),owner=await login();
- assert.equal(code,createHash('sha256').update(device.split('=')[1]).digest('hex').slice(0,16).toUpperCase());
- const entry=admin+'/'+code;
- assert.equal((await request(entry,{method:'PUT',cookie:device,body:subscription})).status,401);
- assert.equal((await request(entry,{method:'PUT',cookie:owner,source:'https://external.test',body:subscription})).status,403);
- assert.equal((await request(entry,{method:'PUT',cookie:owner,body:subscription})).status,200);
- assert.equal((await request(media,{cookie:device})).status,410);
- const started=await request(session,{method:'POST',cookie:device}).then(r=>r.json());
- assert.equal(started.status,'active');
- assert.ok(started.endsAt>=Date.now()+1199900);
- assert.equal((await request(media,{cookie:other})).status,410);
- const list=await request(admin,{cookie:owner}).then(r=>r.text());
- const catalog=await request('/api/managed/catalog?kind=live',{cookie:device}).then(r=>r.text());
+test('the old website cannot create customer sessions, issue trial links, or play content',async()=>{
+ const {request,login}=fixture();
+ const cookie=await login();
+ for(const path of ['/entry','/entry?client=2','/session','/http-link','/catalog?kind=live','/media/live/7/m3u8']){
+  for(const method of ['GET','POST']){
+   const response=await request('/api/managed'+path,{method,cookie});
+   assert.equal(response.status,410,path);
+   assert.ok(!response.headers.has('set-cookie'));
+  }
+ }
+});
+
+test('iPhone media, signed segments and catalog entries hide the provider account and follow the assignment',async t=>{
+ let now=Date.now();
+ t.mock.method(Date,'now',()=>now);
+ const {rows,request,login}=fixture(),source='http://iphone.abbeedo.com',base='/api/managed/http';
+ const device=()=>request(base+'/device',{method:'POST',source,extraHeaders:{Authorization:'Device '+'a'.repeat(64)}}).then(r=>r.json());
+ const pending=await device(),entry=admin+'/'+pending.code,owner=await login();
+ assert.equal((await request(entry,{method:'PUT',source:origin,body:subscription})).status,401);
+ assert.equal((await request(entry,{method:'PUT',source,cookie:owner,body:subscription})).status,403);
+ await request(entry,{method:'PUT',cookie:owner,body:subscription});
+ const active=await device(),auth={source,extraHeaders:{Authorization:'Bearer '+active.access}};
+ const catalog=await request(base+'/catalog?kind=live',auth).then(r=>r.text());
  assert.match(catalog,/"id":"7"/);
- for(const body of [list,catalog,rows.get('managed-devices/'+code+'.json').body]){
-  assert.ok(!body.includes(user));
-  assert.ok(!body.includes(password));
- }
- const manifest=await request(media,{cookie:device});
+ assert.equal((await request(base+'/catalog?kind=live',{...auth,source:origin})).status,403);
+ const manifest=await request(base+'/media/live/7/m3u8?access='+active.access,{source});
  assert.equal(manifest.status,200);
- const hls=await manifest.text();
- assert.ok(!hls.includes(user)&&!hls.includes(password));
- const segment=hls.trim().split('\n').at(-1);
- assert.match(segment,/^\/api\/managed\/media\/live\/7\/m3u8\?t=[A-Za-z0-9_-]+$/);
- assert.equal(await request(segment,{cookie:device}).then(r=>r.text()),'media');
- assert.equal((await request(segment,{cookie:other})).status,410);
- assert.equal((await request(entry,{method:'DELETE',cookie:owner})).status,200);
- assert.equal((await request(segment,{cookie:device})).status,410);
- assert.equal((await request(session,{method:'POST',cookie:device}).then(r=>r.json())).status,'revoked');
- assert.equal(JSON.parse(rows.get('managed-devices/'+code+'.json').body).secret,undefined);
-});
-test('an expired assignment stays closed and signed segments remain invalid after reassignment',async t=>{
- let now=Date.now();
- t.mock.method(Date,'now',()=>now);
- const {request,activate,login}=fixture();
- const {code,device}=await activate(),owner=await login(),entry=admin+'/'+code;
- await request(entry,{method:'PUT',cookie:owner,body:subscription});
- const first=await request(session,{method:'POST',cookie:device}).then(r=>r.json());
- const segment=(await request(media,{cookie:device}).then(r=>r.text())).trim().split('\n').at(-1);
- now+=1200000;
- const ended=await request(session,{method:'POST',cookie:device}).then(r=>r.json());
- assert.equal(ended.status,'expired');
- assert.equal(ended.endsAt,first.endsAt);
- assert.equal((await request(segment,{cookie:device})).status,410);
- await request(entry,{method:'PUT',cookie:owner,body:subscription});
- await request(session,{method:'POST',cookie:device});
- assert.equal((await request(segment,{cookie:device})).status,403);
-});
-
-test('the iPhone HTTP preview uses a short-lived read-only capability for the existing device',async t=>{
- let now=Date.now();
- t.mock.method(Date,'now',()=>now);
- const {request,activate,login}=fixture();
- const {code,device}=await activate(),owner=await login();
- const entry=admin+'/'+code,httpSite='http://iphone.abbeedo.com';
- const httpSession='/api/managed/http/session';
- const issue='/api/managed/http-link';
- assert.equal((await request(issue,{method:'POST'})).status,403);
- assert.equal((await request(entry,{method:'PUT',cookie:owner,body:subscription})).status,200);
- await request(session,{method:'POST',cookie:device});
- const issued=await request(issue,{method:'POST',cookie:device});
- assert.equal(issued.status,200);
- const {url}=await issued.json(),destination=new URL(url);
- assert.equal(destination.origin+destination.pathname,httpSite+'/managed/');
- assert.ok(!url.includes(user)&&!url.includes(password));
- const ticket=new URLSearchParams(destination.hash.slice(1)).get('access');
- const auth={Authorization:'Bearer '+ticket};
- const preview={source:httpSite,extraHeaders:auth};
- assert.equal((await request(httpSession,{...preview,source:'http://outside.test'})).status,403);
- assert.equal((await request(issue,{...preview,method:'POST',cookie:device})).status,403);
- assert.equal((await request('/api/managed/catalog?kind=live',{extraHeaders:auth})).status,403);
- const snapshot=await request(httpSession,preview).then(r=>r.json());
- assert.equal(snapshot.code,code);
- assert.equal(snapshot.endsAt,now+600000);
- const catalog=await request('/api/managed/http/catalog?kind=live',preview);
- assert.equal(catalog.status,200);
- assert.equal(catalog.headers.get('access-control-allow-origin'),httpSite);
- assert.ok(!(await catalog.text()).includes(user));
- const path=media.replace('/managed/','/managed/http/')+'?access='+ticket;
- const preflight=await request(path,{method:'OPTIONS',source:httpSite,extraHeaders:{'Access-Control-Request-Method':'GET'}});
- assert.equal(preflight.status,204);
- const response=await request(path,{source:httpSite});
- assert.equal(response.status,200);
- const manifest=await response.text();
- const segment=manifest.trim().split('\n').at(-1);
- assert.match(segment,/^\/api\/managed\/http\/media\//);
- assert.ok(!manifest.includes(password));
- assert.equal((await request(segment,{source:httpSite})).status,200);
- now+=600000;
- assert.equal((await request(httpSession,preview)).status,410);
- assert.equal((await request(segment,{source:httpSite})).status,410);
- const next=await request(issue,{method:'POST',cookie:device}).then(r=>r.json());
- const nextTicket=new URLSearchParams(new URL(next.url).hash.slice(1)).get('access');
- await request(entry,{method:'DELETE',cookie:owner});
- assert.equal((await request(httpSession,{source:httpSite,extraHeaders:{Authorization:'Bearer '+nextTicket}})).status,410);
-});
-
-test('the iPhone customer entry preserves the device through activation, playback and revocation',async()=>{
- const {request,login}=fixture(),source='http://iphone.abbeedo.com';
- const bootstrap='/api/managed/entry',client='/api/managed/http';
- const getGrant=async cookie=>{
-  const response=await request(bootstrap,{method:'POST',cookie});
-  assert.equal(response.status,200);
-  const {url}=await response.json(),link=new URL(url);
-  assert.equal(link.origin+link.pathname,source+'/managed/');
-  const ticket=new URLSearchParams(link.hash.slice(1)).get('access');
-  assert.ok(ticket);
-  return {ticket,cookie:response.headers.get('set-cookie')?.split(';')[0]||cookie,
-   auth:{source,extraHeaders:{Authorization:'Bearer '+ticket}}};
- };
- const status=grant=>request(client+'/session?client=1',grant.auth).then(r=>r.json());
- assert.equal((await request(bootstrap,{method:'POST',source})).status,403);
- const waiting=await getGrant(),other=await getGrant();
- const first=await status(waiting);
- assert.equal(first.status,'pending');
- assert.notEqual((await status(other)).code,first.code);
- const existing=await request(session,{method:'POST',cookie:waiting.cookie}).then(r=>r.json());
- assert.equal(existing.code,first.code);
- assert.equal((await request(client+'/catalog?kind=live',waiting.auth)).status,403);
- const owner=await login(),assignment=admin+'/'+first.code;
- await request(assignment,{method:'PUT',cookie:owner,body:subscription});
- assert.equal((await status(waiting)).renew,true);
- assert.equal((await request(client+'/session',waiting.auth)).status,410);
- const stream=grant=>client+'/media/live/7/m3u8?access='+grant.ticket;
- assert.equal((await request(stream(waiting),{source})).status,403);
- const active=await getGrant(waiting.cookie),current=await status(active);
- assert.equal(current.code,first.code);
- assert.equal(current.status,'active');
- assert.ok(current.endsAt-current.serverNow>19*60*1000);
- for(const path of ['/live/7/m3u8','/movie/7/mp4','/episode/7/mp4']){
-  const media=await request(client+'/media'+path+'?access='+active.ticket,{source});
-  assert.equal(media.status,200);
-  assert.ok(!(await media.text()).includes(password));
+ assert.equal(manifest.headers.get('access-control-allow-origin'),source);
+ const playlist=await manifest.text(),segment=playlist.trim().split('\n').at(-1);
+ for(const data of [catalog,playlist,await request(admin,{cookie:owner}).then(r=>r.text()),rows.get('managed-devices/'+pending.code+'.json').body]){
+  assert.ok(!data.includes(user)&&!data.includes(password));
  }
- assert.equal((await request(assignment,{method:'DELETE',cookie:owner})).status,200);
- assert.equal((await request(stream(active),{source})).status,410);
- assert.equal((await status(await getGrant(waiting.cookie))).status,'revoked');
- assert.equal((await status(other)).status,'pending');
+ assert.equal(new URL(segment,origin).pathname,base+'/media/live/7/m3u8');
+ assert.equal(await request(segment,{source}).then(r=>r.text()),'media');
+ assert.equal((await request(segment,{source:origin})).status,403);
+ for(const path of ['/movie/7/mp4','/episode/7/mp4']){
+  assert.equal((await request(base+'/media'+path+'?access='+active.access,{source})).status,200);
+ }
+ now+=1200000;
+ assert.equal((await request(segment,{source})).status,410);
+ await request(entry,{method:'PUT',cookie:owner,body:subscription});
+ await device();
+ assert.equal((await request(segment,{source})).status,410);
+ await request(entry,{method:'DELETE',cookie:owner});
+ assert.equal(JSON.parse(rows.get('managed-devices/'+pending.code+'.json').body).secret,undefined);
 });
 
 test('an iPhone installation can register, activate, play and lose access entirely on its own page',async t=>{
@@ -240,13 +137,18 @@ test('an iPhone installation can register, activate, play and lose access entire
 test('an existing active device can link one iPhone installation without upgrading an ordinary viewing ticket',async t=>{
  let now=Date.now();
  t.mock.method(Date,'now',()=>now);
- const {request,activate,login}=fixture(),source='http://iphone.abbeedo.com';
- const {code,device:cookie}=await activate(),owner=await login(),entry=admin+'/'+code;
- const issue=()=>request('/api/managed/entry?client=2',{method:'POST',cookie}).then(r=>r.json());
- assert.equal((await issue()).url,source+'/managed/');
+ const {request,rows,login}=fixture(),source='http://iphone.abbeedo.com';
+ const code='0123456789ABCDEF',owner=await login(),entry=admin+'/'+code;
  await request(entry,{method:'PUT',cookie:owner,body:subscription});
- const url=new URL((await issue()).url),params=new URLSearchParams(url.hash.slice(1));
- const token=params.get('claim'),ordinary=params.get('access');
+ // Previously issued claims can still be redeemed on the phone until they expire.
+ const {revision}=JSON.parse(rows.get('managed-devices/'+code+'.json').body);
+ const key=await crypto.subtle.importKey('raw',Buffer.from('a'.repeat(64),'hex'),'AES-GCM',false,['encrypt']);
+ const issue=async purpose=>{
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:Buffer.from(purpose)},key,Buffer.from(JSON.stringify({code,revision,expiresAt:now+90000})));
+  return Buffer.from(iv).toString('base64url')+'.'+Buffer.from(bytes).toString('base64url');
+ };
+ const token=await issue('abbeedo iphone device claim v1'),ordinary=await issue('abbeedo managed http preview v1');
  const session=(key,headers)=>request('/api/managed/http/device',{method:'POST',source,extraHeaders:{Authorization:'Device '+key.repeat(64),...headers}});
  assert.equal((await session('c',{'X-Device-Claim':ordinary})).status,403);
  assert.equal((await session('c',{'X-Device-Code':code})).status,403);

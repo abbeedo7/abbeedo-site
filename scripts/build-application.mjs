@@ -44,8 +44,10 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
  const appFiles=await files(frontend),copied=[];
  for(const file of appFiles){
   const relative=path.relative(frontend,file);if(relative==='sw.js')continue;
-  if(directHTTP&&(/^manage-devices\//.test(relative)||/^managed\/(?:manifest\.webmanifest|sw\.js)$/.test(relative)||/^pair\.(?:html|js|css)$/.test(relative)))continue;
-  const target=relative==='index.html'?appPath.slice(1):relative;
+  if(!directHTTP&&relative.startsWith('managed/')&&relative!=='managed/style.css')continue;
+  if(directHTTP&&(/^manage-devices\//.test(relative)||/^pair\.(?:html|js|css)$/.test(relative)))continue;
+  let target=relative==='index.html'?appPath.slice(1):relative;
+  if(!directHTTP&&relative==='managed/style.css')target='manage-devices/style.css';
   const destination=path.join(staticDir,target);
   await fs.mkdir(path.dirname(destination),{recursive:true});await fs.copyFile(file,destination);
   copied.push('/'+target.replaceAll(path.sep,'/'));
@@ -86,9 +88,7 @@ export async function buildApplication({projectRoot,outputRoot,directHTTP=false}
   const managedFile=path.join(staticDir,'managed/index.html');
   const policy="default-src 'self'; script-src 'self'; style-src 'self'; connect-src https://www.abbeedo.com; media-src https://www.abbeedo.com blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
   const managedPage=(await fs.readFile(managedFile,'utf8'))
-    .replace('<html ', '<html data-managed-preview="http" ')
-    .replace('<head>', '<head>\n<meta http-equiv="Content-Security-Policy" content="'+policy+'">')
-    .replace(/<link rel="manifest"[^>]*>/,'');
+    .replace('<head>', '<head>\n<meta http-equiv="Content-Security-Policy" content="'+policy+'">');
   await fs.writeFile(managedFile,managedPage);
   return {staticDir,appPath,version:metadata.version,revision};
  }
