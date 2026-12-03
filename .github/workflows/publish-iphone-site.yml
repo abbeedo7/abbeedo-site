@@ -1,0 +1,41 @@
+name: Publish iPhone customer site
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-abbeedo-surge
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:iphone-http
+      - name: Install Surge CLI
+        run: npm install --prefix "$RUNNER_TEMP/iphone-publisher" --no-audit --no-fund surge@0.58.1
+      - name: Publish iphone.abbeedo.com
+        env:
+          SURGE_TOKEN: ${{ secrets.SURGE_TOKEN }}
+        run: |
+          if [ -z "$SURGE_TOKEN" ]; then
+            echo "::error::Add the SURGE_TOKEN repository secret for iphone.abbeedo.com."
+            exit 1
+          fi
+          "$RUNNER_TEMP/iphone-publisher/node_modules/.bin/surge" .vercel/iphone-http/static iphone.abbeedo.com --force http
+      - name: Verify the deployed customer page
+        run: |
+          curl -fsS --retry 3 --max-time 20 http://iphone.abbeedo.com/managed/ -o "$RUNNER_TEMP/iphone-client.html"
+          cmp .vercel/iphone-http/static/managed/index.html "$RUNNER_TEMP/iphone-client.html"
