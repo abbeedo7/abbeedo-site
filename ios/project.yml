@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.5.0"
-    CURRENT_PROJECT_VERSION: 25000
+    MARKETING_VERSION: "2.5.1"
+    CURRENT_PROJECT_VERSION: 25001
     DEVELOPMENT_LANGUAGE: ar
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -35,6 +35,16 @@ targets:
       - sdk: AudioToolbox.framework
       - sdk: OpenGLES.framework
       - sdk: CFNetwork.framework
+  AbonasserTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Abonasser
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.abbeedo.iptv.tests
   AbonasserUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -49,7 +59,7 @@ targets:
 schemes:
   Abonasser:
     build:
-      targets: { Abonasser: all, AbonasserUITests: [test] }
+      targets: { Abonasser: all, AbonasserUITests: [test], AbonasserTests: [test] }
     test:
-      targets: [AbonasserUITests]
+      targets: [AbonasserTests, AbonasserUITests]
 

@@ -31,7 +31,7 @@ struct CatalogScreen:View {
             Button{onlyFavorites.toggle()}label:{Art(name:"heart",size:21).foregroundStyle(onlyFavorites ? app.color:Palette(app.prefs).muted)}.accessibilityLabel("المفضلة")
             Button{Task{await app.refresh()}}label:{Art(name:"refresh",size:20)}.accessibilityLabel("تحديث القائمة")}
         if loading {ProgressView("جارٍ تحميل القائمة…").padding();Spacer()}
-        else if !issue.isEmpty {Text(issue);Action(title:"إعادة المحاولة"){Task{await load()}};Spacer()}
+        else if !issue.isEmpty {Text(LocalizedStringKey(issue));Action(title:"إعادة المحاولة"){Task{await load()}};Spacer()}
         else {let rows=filtered
             HStack(alignment:.top,spacing:8){if showCategories {ScrollView{LazyVStack(spacing:7){ForEach([""]+groups,id:\.self){g in Button(g.isEmpty ? "الكل":g){selected=g;pageSize=60}.font(.footnote).padding(.horizontal,3).frame(maxWidth:.infinity,minHeight:35).panel(12,selected:selected==g)}}}.frame(width:82)}
                 ScrollView{LazyVStack(alignment:.leading,spacing:8){Text("\(selected.isEmpty ? kind.title:selected) · \(rows.count)").font(.caption)
@@ -79,7 +79,7 @@ struct DetailsScreen:View {
         if item.kind != .series {Action(title:"تشغيل",icon:"movie",selected:true){app.play(item)}}
         else if let first=episodes.first {Action(title:"تشغيل الحلقة الأولى",selected:true){app.play(first,queue:episodes)}}
         HStack{Action(title:"المفضلة",icon:"heart",selected:app.shelf.favorites.contains(item)){app.toggle(item,\.favorites)};Action(title:"أريد مشاهدته",icon:"bookmark",selected:app.shelf.watchlist.contains(item)){app.toggle(item,\.watchlist)}}
-        if busy{ProgressView()};if !issue.isEmpty{Text(issue);Button("إعادة المحاولة"){revision+=1}}
+        if busy{ProgressView()};if !issue.isEmpty{Text(LocalizedStringKey(issue));Button("إعادة المحاولة"){revision+=1}}
         let seasons=Array(Set(episodes.map(\.group))).sorted{$0.localizedStandardCompare($1) == .orderedAscending}
         ForEach(seasons,id:\.self){season in DisclosureGroup(season){ForEach(episodes.filter{$0.group==season}){ep in Button(ep.name){app.play(ep,queue:episodes)}.frame(maxWidth:.infinity,alignment:.leading).padding(8)}}.padding().panel()}
         if !busy,item.kind == .series,episodes.isEmpty,issue.isEmpty{Text("لا توجد حلقات متاحة.")}
@@ -100,7 +100,7 @@ struct DiscoverScreen:View {
     let recommended:Bool
     @State private var items:[Title]=[]
     @State private var message="جارٍ التحميل…"
-    var body:some View{ScrollView{if items.isEmpty {Text(message).padding()};LazyVGrid(columns:[GridItem(.adaptive(minimum:135))]){ForEach(items){Tile(item:$0)}}}.task{do{
+    var body:some View{ScrollView{if items.isEmpty {Text(LocalizedStringKey(message)).padding()};LazyVGrid(columns:[GridItem(.adaptive(minimum:135))]){ForEach(items){Tile(item:$0)}}}.task{do{
         async let movies=app.library.catalog(.movie);async let series=app.library.catalog(.series)
         var all=try await (movies+series).filter(app.allowed)
         let groups=Set(app.shelf.history.map(\.group))
@@ -114,7 +114,7 @@ struct GuideScreen:View {
     @State var selected:Title?
     @State var rows:[String]=[]
     @State var status="جارٍ التحميل…"
-    var body:some View{ScrollView{VStack{Menu{ForEach(channels){v in Button(v.name){selected=v}}}label:{Text(selected?.name ?? "اختر قناة").padding().panel()};Text(status).font(.caption)
+    var body:some View{ScrollView{VStack{Menu{ForEach(channels){v in Button(v.name){selected=v}}}label:{Text(selected?.name ?? "اختر قناة").padding().panel()};Text(LocalizedStringKey(status)).font(.caption)
         ForEach(Array(rows.enumerated()),id:\.offset){row in Text(row.element).padding(8).frame(maxWidth:.infinity,alignment:.leading).panel()}
     }}.task{do{channels=try await app.library.catalog(.live).filter(app.allowed);selected=channels.first;status=""}catch{status=error.localizedDescription}}
         .task(id:selected?.id){guard let selected else{return};do{rows=try await app.library.guide(selected);status=rows.isEmpty ? "لم يرسل المصدر جدول برامج لهذه القناة.":""}catch{rows=[];status=error.localizedDescription}}}

@@ -27,6 +27,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>مسح رمز تأكيد الاشتراك من الجهاز الآخر.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>abbeedo.otf</string>

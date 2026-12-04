@@ -59,8 +59,8 @@ jobs:
           done
           rm -rf "$target/_CodeSignature" "$framework/_CodeSignature"
           test ! -f "$target/embedded.mobileprovision"
-          cd "$RUNNER_TEMP/package" && zip -qry "$RUNNER_TEMP/iphone-delivery/Abonasser-TV-2.5.0-unsigned.ipa" Payload
-          unzip -tq "$RUNNER_TEMP/iphone-delivery/Abonasser-TV-2.5.0-unsigned.ipa"
+          cd "$RUNNER_TEMP/package" && zip -qry "$RUNNER_TEMP/iphone-delivery/Abonasser-TV-2.5.1-unsigned.ipa" Payload
+          unzip -tq "$RUNNER_TEMP/iphone-delivery/Abonasser-TV-2.5.1-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: Abonasser-iPhone-IPA

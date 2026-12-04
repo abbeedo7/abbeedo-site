@@ -1,4 +1,6 @@
 import XCTest
+import CoreImage
+import CryptoKit
 
 final class NativeFlows: XCTestCase {
     func testMovieAndSeriesPlayback() throws {
@@ -57,6 +59,49 @@ final class NativeFlows: XCTestCase {
         app.buttons["رجوع"].tap()
         app.buttons["المفضلة"].tap()
         XCTAssertTrue(app.buttons.containing(NSPredicate(format:"label CONTAINS %@", "قناة التجربة الأولى")).firstMatch.waitForExistence(timeout:5))
+    }
+
+    func testSearchAndSwitchInterfaceLanguage() throws {
+        let app = XCUIApplication()
+        app.launch()
+        if app.buttons["language-ar"].waitForExistence(timeout:2) { app.buttons["language-ar"].tap() }
+        app.buttons["الإعدادات"].tap()
+        app.buttons["setting-language"].tap()
+        let search = app.textFields["language-search"]
+        search.tap(); search.typeText("French")
+        app.buttons["language-fr"].tap()
+        XCTAssertTrue(app.staticTexts["Paramètres"].waitForExistence(timeout:6))
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["Paramètres"].waitForExistence(timeout:6))
+        app.buttons["Paramètres"].tap(); app.buttons["setting-language"].tap(); app.buttons["language-ar"].tap()
+    }
+
+    func testZPairFromTheLoginScreen() throws {
+        let app = XCUIApplication()
+        app.launch()
+        if app.buttons["language-ar"].waitForExistence(timeout:2) { app.buttons["language-ar"].tap() }
+        app.buttons["إضافة عبر QR"].tap()
+        let qr = app.images["pair-qr"]
+        XCTAssertTrue(qr.waitForExistence(timeout:5))
+        let picture = try XCTUnwrap(CIImage(image:qr.screenshot().image))
+        let detector = CIDetector(ofType:CIDetectorTypeQRCode,context:nil,options:[CIDetectorAccuracy:CIDetectorAccuracyHigh])
+        let feature = try XCTUnwrap(detector?.features(in:picture).first as? CIQRCodeFeature)
+        let raw = try XCTUnwrap(feature.messageString)
+        let fragment = try XCTUnwrap(URLComponents(string:raw)?.fragment)
+        let items = try XCTUnwrap(URLComponents(string:"?"+fragment)?.queryItems)
+        let id = try XCTUnwrap(items.first(where:{$0.name=="id"})?.value)
+        let key = try XCTUnwrap(items.first(where:{$0.name=="key"})?.value)
+        let bytes = try XCTUnwrap(Data(base64Encoded:key.replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")+"="))
+        let payload = Data(#"{"type":"direct","server":"https://example.invalid/test.m3u8"}"#.utf8)
+        let sealed = try AES.GCM.seal(payload,using:SymmetricKey(data:bytes))
+        func encode(_ d:Data) -> String { d.base64EncodedString().replacingOccurrences(of:"=",with:"").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"+",with:"-") }
+        let iv = sealed.nonce.withUnsafeBytes { encode(Data($0)) }
+        let reply = ["ABP1",id,iv,encode(sealed.ciphertext + sealed.tag)].joined(separator:".")
+        app.buttons["لصق رمز التأكيد"].tap()
+        let input = app.textFields["pair-response"]
+        input.tap();input.typeText(reply+"\n")
+        app.buttons["تأكيد"].tap()
+        XCTAssertTrue(app.buttons["home-live"].waitForExistence(timeout:8))
     }
 }
 

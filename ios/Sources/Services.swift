@@ -27,18 +27,35 @@ struct PairTicket {
     let id:String,token:String,key:SymmetricKey,url:URL,until:Date
     static let root="api/device-pairings"
     private static func bytes(_ n:Int)throws->Data {var b=[UInt8](repeating:0,count:n);guard SecRandomCopyBytes(kSecRandomDefault,n,&b)==errSecSuccess else {throw Problem.message("تعذّر إنشاء رمز آمن.")};return Data(b)}
-    static func create()async throws -> PairTicket {
-        let id=try bytes(16).url64, token=try bytes(32).url64, raw=try bytes(32)
-        let mac="00:1A:79:"+((try bytes(3)).map{String(format:"%02X",$0)}.joined(separator:":"))
-        let result=try await Site.call(root,method:"POST",body:["id":id,"tokenHash":digest(token),"deviceName":"ابوناصر TV · iPhone","deviceId":try bytes(16).url64,"mac":mac])
-        guard string(result["id"])==id,let expiry=result["expiresAt"] as? Double,let url=URL(string:"https://www.abbeedo.com/pair.html#id="+id+"&token="+token+"&key="+raw.url64) else {throw Problem.message("تعذّر إنشاء رابط الربط.")}
-        return PairTicket(id:id,token:token,key:SymmetricKey(data:raw),url:url,until:Date(timeIntervalSince1970:expiry/1000))
+    static func create() throws -> PairTicket {
+        let id = try bytes(16).url64, token = try bytes(32).url64, raw = try bytes(32)
+        let until = Date().addingTimeInterval(20 * 60)
+        var link = URLComponents(url: Site.root.appendingPathComponent("iphone-pair.html"), resolvingAgainstBaseURL: false)!
+        link.fragment = "id=\(id)&token=\(token)&key=\(raw.url64)&until=\(Int(until.timeIntervalSince1970 * 1000))"
+        guard let url = link.url else { throw Problem.message("تعذّر إنشاء رابط الربط.") }
+        return PairTicket(id:id, token:token, key:SymmetricKey(data:raw), url:url, until:until)
+    }
+    func register() async throws {
+        let mac = "00:1A:79:" + (try Self.bytes(3)).map { String(format:"%02X",$0) }.joined(separator:":")
+        let result = try await Site.call(Self.root, method:"POST", body:["id":id, "tokenHash":digest(token), "deviceName":"ابوناصر TV · iPhone", "deviceId":try Self.bytes(16).url64, "mac":mac])
+        guard string(result["id"]) == id else { throw Problem.message("تعذّر إنشاء رابط الربط.") }
+    }
+    func confirmation(_ text: String) throws -> Subscription {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 12000 else { throw Problem.message("رمز التأكيد غير صالح لهذه الجلسة.") }
+        let parts = value.components(separatedBy: ".")
+        guard parts.count == 4, parts[0] == "ABP1", parts[1] == id else { throw Problem.message("رمز التأكيد غير صالح لهذه الجلسة.") }
+        return try decrypt(["iv":parts[2], "ciphertext":parts[3]])
     }
     func poll()async throws -> Subscription? {
         guard Date()<until else{throw Problem.message("انتهى رمز الربط. أنشئ رمزًا جديدًا.")}
         let r=try await Site.call(Self.root+"/"+id,token:token)
         guard string(r["status"])=="submitted",let p=r["payload"] as? Object else{return nil}
-        guard let iv=Data(url64:string(p["iv"])),iv.count==12,let bytes=Data(url64:string(p["ciphertext"])),bytes.count>=16 else{throw Problem.message("بيانات الربط غير صالحة.")}
+        return try decrypt(p)
+    }
+    private func decrypt(_ p:Object) throws -> Subscription {
+        guard Date() < until else { throw Problem.message("انتهت جلسة الربط. أنشئ رمزًا جديدًا.") }
+        guard let iv=Data(url64:string(p["iv"])),iv.count==12,let bytes=Data(url64:string(p["ciphertext"])),bytes.count>=16,bytes.count<=8192 else{throw Problem.message("بيانات الربط غير صالحة.")}
         let box=try AES.GCM.SealedBox(nonce:AES.GCM.Nonce(data:iv),ciphertext:bytes.dropLast(16),tag:bytes.suffix(16))
         let data=try AES.GCM.open(box,using:key)
         guard let obj=try JSONSerialization.jsonObject(with:data) as? Object else{throw Problem.message("تعذّر قراءة الاشتراك.")}

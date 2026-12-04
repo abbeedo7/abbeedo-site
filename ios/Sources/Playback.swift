@@ -108,7 +108,7 @@ struct PlayerScreen:View {
         VStack(spacing:6){
             if !full {HStack{
                 Button{app.playing=nil}label:{Image(systemName:"chevron.forward").padding(8)}.accessibilityLabel("إغلاق المشغل")
-                VStack(alignment:.leading){Text(current.name).lineLimit(1);Text(current.kind.title).font(.caption).foregroundStyle(app.color)}
+                VStack(alignment:.leading){Text(current.name).lineLimit(1);Text(LocalizedStringKey(current.kind.title)).font(.caption).foregroundStyle(app.color)}
                 Spacer();Button{sheet = .social}label:{Image(systemName:"person.2").padding(8)}.accessibilityLabel("شاهد معي")
                 Button{app.toggle(current,\.favorites)}label:{Image(systemName:app.shelf.favorites.contains(where:{$0.id==current.id}) ? "heart.fill":"heart").padding(8)}.accessibilityLabel("المفضلة").accessibilityIdentifier("player-favorite")
             }.padding(.horizontal)}
@@ -143,10 +143,10 @@ struct PlayerScreen:View {
                 try await r.sync(position:engine.elapsed,duration:engine.length,playing:engine.running,rate:engine.speed,changedMedia:media)
                 sharedItemID=item.id}catch{if !Task.isCancelled{shareMessage="انقطع اتصال جلسة المشاهدة المشتركة.";room=nil;await r.close()};return}}}
         .onDisappear{app.position(current,engine.elapsed);engine.stop();endRoom()}
-        .sheet(item:$sheet){page in sheetBody(page).environment(\.layoutDirection,.rightToLeft).presentationDetents([.medium,.large])}
+        .sheet(item:$sheet){page in sheetBody(page).presentationDetents([.medium,.large])}
     }
     private func time(_ sec:Double)->String{String(format:"%02d:%02d",Int(sec)/60,Int(sec)%60)}
-    private func control(_ label:String,_ icon:String,_ action:@escaping ()->Void)->some View{Button(action:action){Label(label,systemImage:icon).padding(10).panel(15)}.buttonStyle(.plain)}
+    private func control(_ label:String,_ icon:String,_ action:@escaping ()->Void)->some View{Button(action:action){Label(LocalizedStringKey(label),systemImage:icon).padding(10).panel(15)}.buttonStyle(.plain)}
     private func start()async{
         feedback="";engine.stop()
         do {let urls:[URL];if let offline=app.offlineURL(current){urls=[offline]}else{urls=try await app.library.streams(current)}
@@ -170,7 +170,7 @@ struct PlayerScreen:View {
         case .social:VStack(spacing:16){Text("شاهد معي").brandFont(23)
             if let room {ShareLink(item:room.invitation){Label("مشاركة دعوة مع صديق",systemImage:"square.and.arrow.up")};Button("إنهاء الجلسة"){endRoom()}}
             else {Text("شارك رابطًا خاصًا لمشاهدة هذا المحتوى مع صديق.").font(.footnote);Button(creating ? "جارٍ إنشاء الدعوة…":"إنشاء دعوة مشاهدة"){Task{await invite()}}.disabled(creating)}
-            if !shareMessage.isEmpty{Text(shareMessage).font(.footnote)}
+            if !shareMessage.isEmpty{Text(LocalizedStringKey(shareMessage)).font(.footnote)}
         }.padding()
         case .share:if let room{SystemShare(url:room.invitation)}
         }

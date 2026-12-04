@@ -52,9 +52,10 @@ struct Backdrop:View {
     }
 }
 struct Brand:View {
+    let visible: Bool
     @EnvironmentObject var app:AppState
     var body:some View {VStack(spacing:7){
-        Image("brand").resizable().scaledToFit().frame(width:112,height:112).accessibilityHidden(true)
+        BrandGlitch(visible:visible).frame(width:112,height:112)
         (Text("ابوناصر ")+Text("TV").font(.custom("Georgia-Bold",size:30*app.prefs.scale)))
             .brandFont(30,app.prefs.scale).padding(.top,7)
         Text("عالمك من الترفيه").brandFont(20,app.prefs.scale).foregroundStyle(Palette(app.prefs).muted)
@@ -124,13 +125,8 @@ struct Root:View {
                 VStack(spacing:17) {
                     Image("brand").resizable().scaledToFit().frame(width:76,height:76)
                     Text("اختر لغتك · Choose your language").brandFont(21)
-                    HStack(spacing:12){
-                        ForEach(["ar","en"],id:\.self){code in
-                            Button {language=code;languageChosen=true;lastInput=Date()} label: {
-                                Text(verbatim:code=="ar" ? "العربية":"English").frame(maxWidth:.infinity,minHeight:54).panel(16,selected:true)
-                            }.buttonStyle(.plain).accessibilityIdentifier("language-"+code)
-                        }
-                    }
+                    LanguageList(selected:language) { code in language=code;languageChosen=true;lastInput=Date() }
+                        .frame(maxHeight:380)
                 }.padding(22).panel(24).padding(.horizontal,16)
             }.zIndex(1)
         }
@@ -142,10 +138,10 @@ struct Root:View {
         if app.locked {ZStack{Palette(app.prefs).bg.ignoresSafeArea();VStack(spacing:14){Image("brand").resizable().scaledToFit().frame(width:100,height:100);Text("التطبيق مقفل");SecureField("رمز PIN",text:$pin).keyboardType(.numberPad).padding().panel();Action(title:"فتح التطبيق"){if Vault.read("app-pin")==Data(digest(pin).utf8){app.locked=false}else{app.note="الرمز غير صحيح."};pin=""}}.padding(32)}}
     }.brandFont(15,app.prefs.scale).foregroundStyle(Palette(app.prefs).ink).tint(app.color)
         .preferredColorScheme(app.prefs.theme=="light" ? .light:.dark)
-        .environment(\.layoutDirection,language=="en" ? .leftToRight:.rightToLeft)
-        .sheet(item:$modal){ m in Group{switch m{case .pair:PairScreen();case .contact:ContactScreen();case .release:ReleaseScreen();case .notifications:NewsScreen()}}.environmentObject(app).environment(\.layoutDirection,language=="en" ? .leftToRight:.rightToLeft)}
-        .fullScreenCover(item:$app.playing){ play in PlayerScreen(launch:play).environmentObject(app).environment(\.layoutDirection,language=="en" ? .leftToRight:.rightToLeft) }
-        .alert("ابوناصر TV",isPresented:Binding(get:{app.note != nil},set:{if !$0{app.note=nil}})){Button("حسنًا"){app.note=nil}} message:{Text(app.note ?? "")}
+        .environment(\.layoutDirection,AppLanguage.direction(language))
+        .sheet(item:$modal){ m in Group{switch m{case .pair:PairScreen();case .contact:ContactScreen();case .release:ReleaseScreen();case .notifications:NewsScreen()}}.environmentObject(app).environment(\.layoutDirection,AppLanguage.direction(language))}
+        .fullScreenCover(item:$app.playing){ play in PlayerScreen(launch:play).environmentObject(app).environment(\.layoutDirection,AppLanguage.direction(language)) }
+        .alert("ابوناصر TV",isPresented:Binding(get:{app.note != nil},set:{if !$0{app.note=nil}})){Button("حسنًا"){app.note=nil}} message:{Text(LocalizedStringKey(app.note ?? ""))}
         .environment(\.locale,Locale(identifier:language))
         .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in lastInput=Date()})
         .task(id:saverEnabled){guard saverEnabled else{idleScreen=false;return};while !Task.isCancelled {
@@ -168,7 +164,7 @@ struct LoginScreen:View {
     @State private var issue=""
     func submit(_ a:Subscription){issue="";Task{do{try await app.signIn(a,remember:remember)}catch{issue=error.localizedDescription}}}
     var body:some View{CenterPage{
-        Brand()
+        Brand(visible:modal == nil && UserDefaults.standard.bool(forKey:"abbeedo.languageChosen"))
         Text("أدخل اشتراكك لبدء المشاهدة").foregroundStyle(Palette(app.prefs).muted)
         VStack(spacing:7){
             Menu {Picker("طريقة إضافة الاشتراك",selection:$form.source){ForEach(Source.allCases.filter{$0 != .demo}){Text(LocalizedStringKey($0.title)).tag($0)}}
@@ -181,7 +177,7 @@ struct LoginScreen:View {
             }
             if form.source == .stalker {TextField("00:1A:79:00:00:00",text:$form.mac).fieldDesign()}
             HStack{Action(title:"إضافة عبر QR",icon:"qr",height:36){modal = .pair};if form.source == .m3u {Action(title:"اختيار ملف M3U",icon:"upload"){files=true}}}
-            if !issue.isEmpty {Text(issue).foregroundStyle(.red).font(.footnote)}
+            if !issue.isEmpty {Text(LocalizedStringKey(issue)).foregroundStyle(.red).font(.footnote)}
             Action(title:app.checking ? "جارٍ تسجيل الدخول…":"دخول",selected:true){submit(form)}.disabled(app.checking)
             Action(title:"تجربة الواجهة دون اشتراك"){submit(.demo)}.accessibilityIdentifier("demo-login")
         }.padding(12).panel(20).buttonStyle(.plain)
@@ -197,14 +193,14 @@ struct HomeScreen:View{
     @EnvironmentObject var app:AppState
     @Binding var modal:Modal?
     let tools=["تحديث","حسابي","المفضلة","أريد مشاهدته","متابعة المشاهدة","آخر قناة","المضاف حديثًا","مقترحات محلية","دليل البرامج","ملفات المستخدمين","التنزيلات","التنبيهات"]
-    var body:some View{CenterPage{Brand()
+    var body:some View{CenterPage{Brand(visible:modal == nil && UserDefaults.standard.bool(forKey:"abbeedo.languageChosen"))
         HStack(spacing:9){ForEach(app.prefs.homeOrder.compactMap(Kind.init(rawValue:)),id:\.self){kind in
             Button{app.path.append(.catalog(kind))}label:{VStack(spacing:11){Art(name:kind.rawValue,size:62).foregroundStyle(app.color).shadow(color:app.color.opacity(0.32),radius:6);Text(LocalizedStringKey(kind.title)).brandFont(16,app.prefs.scale)}.frame(maxWidth:.infinity,minHeight:125).panel(22)}
             .accessibilityIdentifier("home-"+kind.rawValue)
         }}.environment(\.layoutDirection,.leftToRight).buttonStyle(.plain)
         ScrollView(.horizontal,showsIndicators:false){HStack(spacing:7){ForEach(tools,id:\.self){label in Button(LocalizedStringKey(label)){select(label)}.foregroundStyle(app.labelColor).frame(minWidth:90,minHeight:42).panel()}}}.padding(.vertical,4)
         Text(app.subscription?.source == .demo ? "وضع التجربة · مقاطع اختبار مملوكة، دون اشتراك حقيقي":"المحتوى من اشتراكك · اضغط مطولًا للمفضلة والترتيب والإخفاء").font(.footnote)
-        if !app.accountInfo.isEmpty {Text(app.accountInfo).font(.footnote)}
+        if !app.accountInfo.isEmpty {Text(LocalizedStringKey(app.accountInfo)).font(.footnote)}
     }}
     private func select(_ name:String){switch name{
         case "تحديث":Task{await app.refresh();app.note="تم تحديث القوائم."}
