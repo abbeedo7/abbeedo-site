@@ -66,8 +66,10 @@ struct WatchRoom {
         guard let url=URL(string:"https://www.abbeedo.com/watch.html#id="+id+"&token="+inviteToken),string(r["watchUrl"])==url.absoluteString else{throw Problem.message("رابط الدعوة غير صالح.")}
         return WatchRoom(id:id,token:token,invitation:url)
     }
-    func sync(position:Double,duration:Double,playing:Bool,rate:Double)async throws{
-        _ = try await Site.call("api/watch/rooms/"+id+"/state",method:"PUT",token:token,body:["positionMs":Int(position*1000),"durationMs":Int(duration*1000),"playing":playing,"liveOffsetMs":-1,"speed":rate])
+    func sync(position:Double,duration:Double,playing:Bool,rate:Double,changedMedia:Object?=nil)async throws{
+        var state:Object=["positionMs":Int(position*1000),"durationMs":Int(duration*1000),"playing":playing,"liveOffsetMs":-1,"speed":rate]
+        if let changedMedia{state["media"]=changedMedia}
+        _ = try await Site.call("api/watch/rooms/"+id+"/state",method:"PUT",token:token,body:state)
     }
     func close()async { _ = try? await Site.call("api/watch/rooms/"+id,method:"DELETE",token:token) }
 }

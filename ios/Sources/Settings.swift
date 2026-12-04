@@ -115,7 +115,7 @@ struct SettingEditor:View{
     @ViewBuilder var controls:some View {switch tile.id{
         case "language":Picker(tile.name,selection:$language){Text("العربية").tag("ar");Text("English").tag("en")}
         case "palette":ColorPicker("اختيار لون",selection:Binding(get:{app.color},set:{app.prefs.accent=$0.hex}),supportsOpacity:false)
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:32))]){ForEach(["#f33838","#ec4899","#f97316","#f59e0b","#22c55e","#14b8a6","#38bdf8","#3b82f6","#8b5cf6","#ffffff"],id:\.self){hex in Button{app.prefs.accent=hex}label:{Circle().fill(Color(hex:hex)).frame(width:30,height:30)}.buttonStyle(.plain).accessibilityLabel(hex)}}
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:32))]){ForEach(["#ff242d","#ec4899","#f97316","#f59e0b","#22c55e","#14b8a6","#38bdf8","#3b82f6","#8b5cf6","#ffffff"],id:\.self){hex in Button{app.prefs.accent=hex}label:{Circle().fill(Color(hex:hex)).frame(width:30,height:30)}.buttonStyle(.plain).accessibilityLabel(hex)}}
         case "theme":Picker(tile.name,selection:$app.prefs.theme){Text("داكن").tag("dark");Text("فاتح").tag("light");Text("رياضي").tag("sport");Text("سينمائي").tag("cinema")}
         case "motion":Picker(tile.name,selection:$app.prefs.motion){Text("واضحة").tag("standard");Text("سريعة").tag("fast");Text("ثابتة").tag("off")}
         case "reduced":Toggle(tile.name,isOn:$app.prefs.reduced)

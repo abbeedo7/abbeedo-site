@@ -5,8 +5,8 @@ struct Palette {
     let bg:Color,panel:Color,border:Color,ink:Color,muted:Color
     init(_ p:Preferences){
         let light=p.theme=="light"
-        bg=Color(hex:light ? "#f1f3f7":p.theme=="cinema" ? "#0e0913":p.theme=="sport" ? "#071711":"#0b1017")
-        panel=Color(hex:light ? "#ffffff":"#101722")
+        bg=Color(hex:light ? "#e9edf1":p.theme=="cinema" ? "#170c1b":p.theme=="sport" ? "#061b1b":"#0b1017")
+        panel=Color(hex:light ? "#f6f8fc":p.theme=="cinema" ? "#211426":p.theme=="sport" ? "#09292e":"#101722")
         border=p.contrast ? (light ? .black:.white):Color(hex:light ? "#a8b1bd":"#3a4251")
         ink=light ? Color(hex:"#111722"):Color(hex:"#f5f6f8")
         muted=Color(hex:light ? "#505966":"#b6bbc6")
@@ -63,9 +63,10 @@ struct Brand:View {
 struct Action:View {
     @EnvironmentObject var app:AppState
     var title:String, icon:String?=nil, selected=false
+    var height:CGFloat=44
     var action:()->Void
     var body:some View {Button(action:action){HStack(spacing:7){if let icon {Art(name:icon,size:18)};Text(LocalizedStringKey(title))}
-        .brandFont(15,app.prefs.scale).frame(maxWidth:.infinity,minHeight:44).foregroundStyle(app.color).panel(17,selected:selected)}.buttonStyle(.plain)}
+        .brandFont(15,app.prefs.scale).frame(maxWidth:.infinity,minHeight:height).foregroundStyle(app.labelColor).panel(17,selected:selected)}.buttonStyle(.plain)}
 }
 struct CenterPage<Content:View>:View{
     @ViewBuilder var content:()->Content
@@ -82,6 +83,7 @@ struct Root:View {
     @State var modal:Modal?
     @State var pin=""
     @AppStorage("abbeedo.language") var language="ar"
+    @AppStorage("abbeedo.languageChosen") var languageChosen=false
     @AppStorage("abbeedo.screensaver") var saverEnabled=false
     @AppStorage("abbeedo.idleMinutes") var idleMinutes=10
     @State private var lastInput=Date()
@@ -95,7 +97,7 @@ struct Root:View {
                     Text(LocalizedStringKey(route.title)).brandFont(18);Spacer()
                 } else {
                     Spacer()
-                    Button{app.path.append(.settings)}label:{Text("الإعدادات").foregroundStyle(app.color).frame(minWidth:86,minHeight:42).panel()}
+                    Button{app.path.append(.settings)}label:{Text("الإعدادات").foregroundStyle(app.labelColor).frame(minWidth:86,minHeight:42).panel()}
                     Button{if app.subscription==nil {if let u=URL(string:"https://www.abbeedo.com/"){UIApplication.shared.open(u)}}else{app.path=[]}}label:{Text("الرئيسية").frame(minWidth:86,minHeight:42).panel()}
                 }
             }.buttonStyle(.plain).frame(height:62)
@@ -115,7 +117,23 @@ struct Root:View {
                 } else if app.subscription != nil { HomeScreen(modal:$modal) }
                 else {LoginScreen(modal:$modal)}
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.padding(.horizontal,14)
+        }.padding(.horizontal,14).accessibilityHidden(!languageChosen)
+        if !languageChosen {
+            ZStack {
+                Color.black.opacity(0.78).ignoresSafeArea()
+                VStack(spacing:17) {
+                    Image("brand").resizable().scaledToFit().frame(width:76,height:76)
+                    Text("اختر لغتك · Choose your language").brandFont(21)
+                    HStack(spacing:12){
+                        ForEach(["ar","en"],id:\.self){code in
+                            Button {language=code;languageChosen=true;lastInput=Date()} label: {
+                                Text(verbatim:code=="ar" ? "العربية":"English").frame(maxWidth:.infinity,minHeight:54).panel(16,selected:true)
+                            }.buttonStyle(.plain).accessibilityIdentifier("language-"+code)
+                        }
+                    }
+                }.padding(22).panel(24).padding(.horizontal,16)
+            }.zIndex(1)
+        }
         if idleScreen && !app.locked {
             Button {lastInput=Date();idleScreen=false} label:{
                 ZStack{Color.black.ignoresSafeArea();VStack(spacing:12){Text(Date.now,style:.time).font(.system(size:55,weight:.light));Text("اضغط للعودة")}.foregroundStyle(.white)}
@@ -153,15 +171,16 @@ struct LoginScreen:View {
         Brand()
         Text("أدخل اشتراكك لبدء المشاهدة").foregroundStyle(Palette(app.prefs).muted)
         VStack(spacing:7){
-            Menu {Picker("طريقة إضافة الاشتراك",selection:$form.source){ForEach(Source.allCases.filter{$0 != .demo}){Text($0.title).tag($0)}}}label:{HStack{Text(LocalizedStringKey(form.source.title));Spacer();Image(systemName:"chevron.up.chevron.down")}.padding(.horizontal,10).frame(height:33)}
+            Menu {Picker("طريقة إضافة الاشتراك",selection:$form.source){ForEach(Source.allCases.filter{$0 != .demo}){Text(LocalizedStringKey($0.title)).tag($0)}}
+                Toggle("حفظ الاشتراك على هذا الجهاز (مشفر)",isOn:$remember)
+            }label:{HStack{Text(LocalizedStringKey(form.source.title));Spacer();Image(systemName:"chevron.up.chevron.down")}.padding(.horizontal,10).frame(height:33)}
             if [.xtream,.stalker,.m3u,.auto,.direct].contains(form.source) {TextField([.m3u,.auto,.direct].contains(form.source) ? "رابط القائمة أو البث":"عنوان السيرفر",text:$form.server).keyboardType(.URL).fieldDesign()}
             if [.provider,.xtream].contains(form.source) {
                 HStack(spacing:7){TextField("اسم المستخدم",text:$form.username).textContentType(.username).fieldDesign()
                     HStack{if showPass{TextField("كلمة المرور",text:$form.password)}else{SecureField("كلمة المرور",text:$form.password)};Button{showPass.toggle()}label:{Image(systemName:showPass ? "eye.slash":"eye")}.accessibilityLabel("إظهار كلمة المرور")}.fieldDesign().frame(maxWidth:145)}
             }
             if form.source == .stalker {TextField("00:1A:79:00:00:00",text:$form.mac).fieldDesign()}
-            HStack{Button{remember.toggle()}label:{Image(systemName:remember ? "checkmark.square.fill":"square");Text("حفظ الاشتراك على هذا الجهاز (مشفر)").font(.footnote)};Spacer()}
-            HStack{Action(title:"إضافة عبر QR",icon:"qr"){modal = .pair};if form.source == .m3u {Action(title:"اختيار ملف M3U",icon:"upload"){files=true}}}
+            HStack{Action(title:"إضافة عبر QR",icon:"qr",height:36){modal = .pair};if form.source == .m3u {Action(title:"اختيار ملف M3U",icon:"upload"){files=true}}}
             if !issue.isEmpty {Text(issue).foregroundStyle(.red).font(.footnote)}
             Action(title:app.checking ? "جارٍ تسجيل الدخول…":"دخول",selected:true){submit(form)}.disabled(app.checking)
             Action(title:"تجربة الواجهة دون اشتراك"){submit(.demo)}.accessibilityIdentifier("demo-login")
@@ -177,13 +196,13 @@ extension View{func fieldDesign()->some View{autocorrectionDisabled().textInputA
 struct HomeScreen:View{
     @EnvironmentObject var app:AppState
     @Binding var modal:Modal?
-    let tools=["تحديث","التنبيهات","حسابي","ملفات المستخدمين","التنزيلات","المفضلة","أريد مشاهدته","متابعة المشاهدة","آخر قناة","المضاف حديثًا","مقترحات محلية","دليل البرامج"]
+    let tools=["تحديث","حسابي","المفضلة","أريد مشاهدته","متابعة المشاهدة","آخر قناة","المضاف حديثًا","مقترحات محلية","دليل البرامج","ملفات المستخدمين","التنزيلات","التنبيهات"]
     var body:some View{CenterPage{Brand()
         HStack(spacing:9){ForEach(app.prefs.homeOrder.compactMap(Kind.init(rawValue:)),id:\.self){kind in
             Button{app.path.append(.catalog(kind))}label:{VStack(spacing:11){Art(name:kind.rawValue,size:62).foregroundStyle(app.color).shadow(color:app.color.opacity(0.32),radius:6);Text(LocalizedStringKey(kind.title)).brandFont(16,app.prefs.scale)}.frame(maxWidth:.infinity,minHeight:125).panel(22)}
             .accessibilityIdentifier("home-"+kind.rawValue)
         }}.environment(\.layoutDirection,.leftToRight).buttonStyle(.plain)
-        ScrollView(.horizontal,showsIndicators:false){HStack(spacing:7){ForEach(tools,id:\.self){label in Button(LocalizedStringKey(label)){select(label)}.foregroundStyle(app.color).frame(minWidth:90,minHeight:42).panel()}}}.padding(.vertical,4)
+        ScrollView(.horizontal,showsIndicators:false){HStack(spacing:7){ForEach(tools,id:\.self){label in Button(LocalizedStringKey(label)){select(label)}.foregroundStyle(app.labelColor).frame(minWidth:90,minHeight:42).panel()}}}.padding(.vertical,4)
         Text(app.subscription?.source == .demo ? "وضع التجربة · مقاطع اختبار مملوكة، دون اشتراك حقيقي":"المحتوى من اشتراكك · اضغط مطولًا للمفضلة والترتيب والإخفاء").font(.footnote)
         if !app.accountInfo.isEmpty {Text(app.accountInfo).font(.footnote)}
     }}

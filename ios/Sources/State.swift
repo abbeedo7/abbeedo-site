@@ -3,7 +3,7 @@ import Security
 import UserNotifications
 
 struct Preferences: Codable {
-    var accent = "#f33838", theme = "dark", motion = "standard"
+    var accent = "#ff242d", theme = "dark", motion = "standard"
     var reduced = false, contrast = false, scale = 1.0
     var seek = 10.0, buffer = 5.0, autoNext = true, aspect = "fit"
     var privacy = false, parental = false, alerts = false

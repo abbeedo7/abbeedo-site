@@ -96,6 +96,7 @@ struct PlayerScreen:View {
     @State private var search=""
     @State private var timerEnd:Date?
     @State private var shareMessage=""
+    @State private var sharedItemID=""
     @State private var feedback=""
     @State private var room:WatchRoom?
     @State private var creating=false
@@ -109,7 +110,7 @@ struct PlayerScreen:View {
                 Button{app.playing=nil}label:{Image(systemName:"chevron.forward").padding(8)}.accessibilityLabel("إغلاق المشغل")
                 VStack(alignment:.leading){Text(current.name).lineLimit(1);Text(current.kind.title).font(.caption).foregroundStyle(app.color)}
                 Spacer();Button{sheet = .social}label:{Image(systemName:"person.2").padding(8)}.accessibilityLabel("شاهد معي")
-                Button{app.toggle(current,\.favorites)}label:{Image(systemName:app.shelf.favorites.contains(where:{$0.id==current.id}) ? "heart.fill":"heart").padding(8)}
+                Button{app.toggle(current,\.favorites)}label:{Image(systemName:app.shelf.favorites.contains(where:{$0.id==current.id}) ? "heart.fill":"heart").padding(8)}.accessibilityLabel("المفضلة").accessibilityIdentifier("player-favorite")
             }.padding(.horizontal)}
             ZStack{
                 if engine.useVLC {DecoderSurface(bridge:engine.vlc)}else{SystemVideo(player:engine.av,fill:app.prefs.aspect=="fill")}
@@ -132,7 +133,15 @@ struct PlayerScreen:View {
             if engine.ended,current.kind == .episode,app.prefs.autoNext,let i=launch.queue.firstIndex(where:{$0.id==current.id}),i+1<launch.queue.count{select(launch.queue[i+1])}
             if count%20==0{app.position(current,engine.elapsed)}
         }}
-        .task(id:room?.id){guard let r=room else{return};while !Task.isCancelled {do{try await Task.sleep(for:.seconds(2));try await r.sync(position:engine.elapsed,duration:engine.length,playing:engine.running,rate:engine.speed)}catch{if !Task.isCancelled{shareMessage="انقطع اتصال جلسة المشاهدة المشتركة.";room=nil;await r.close()};return}}}
+        .task(id:room?.id){guard let r=room else{return};while !Task.isCancelled {do{try await Task.sleep(for:.seconds(2));guard let loaded=engine.currentURL else{continue}
+                let item=current
+                var media:Object?
+                if sharedItemID != item.id {
+                    let source=try await shareURL(for:item,loaded:loaded)
+                    media=["url":source.absoluteString,"kind":item.kind.rawValue,"title":item.name]
+                }
+                try await r.sync(position:engine.elapsed,duration:engine.length,playing:engine.running,rate:engine.speed,changedMedia:media)
+                sharedItemID=item.id}catch{if !Task.isCancelled{shareMessage="انقطع اتصال جلسة المشاهدة المشتركة.";room=nil;await r.close()};return}}}
         .onDisappear{app.position(current,engine.elapsed);engine.stop();endRoom()}
         .sheet(item:$sheet){page in sheetBody(page).environment(\.layoutDirection,.rightToLeft).presentationDetents([.medium,.large])}
     }
@@ -144,9 +153,9 @@ struct PlayerScreen:View {
             try Task.checkCancellation();engine.begin(urls,prefs:app.prefs,resume:app.shelf.positions[current.id] ?? 0)
         }catch{if !Task.isCancelled{feedback=error.localizedDescription}}
     }
-    private func select(_ item:Title){guard current.id != item.id else{return};app.position(current,engine.elapsed);endRoom();previous=current;current=item;app.record(item);sheet=nil}
+    private func select(_ item:Title){guard current.id != item.id else{return};app.position(current,engine.elapsed);engine.stop();previous=current;current=item;app.record(item);sheet=nil}
     private func change(_ amount:Int){guard !launch.queue.isEmpty,let index=launch.queue.firstIndex(where:{$0.id==current.id}) else{return};let n=launch.queue.count;select(launch.queue[(index+amount+n)%n])}
-    private func endRoom(){let old=room;room=nil;if let old{Task{await old.close()}}}
+    private func endRoom(){let old=room;room=nil;sharedItemID="";if let old{Task{await old.close()}}}
     @ViewBuilder private func sheetBody(_ page:PlayerSheet)->some View{
         switch page{
         case .channels:VStack{TextField("ابحث عن قناة أو رقمها",text:$search).textFieldStyle(.roundedBorder);List(Array(launch.queue.enumerated()).filter{search.isEmpty || $0.element.name.localizedCaseInsensitiveContains(search) || String($0.offset+1)==search},id:\.element.id){row in Button("\(row.offset+1) · \(row.element.name)"){select(row.element)}}}.padding()
@@ -166,14 +175,16 @@ struct PlayerScreen:View {
         case .share:if let room{SystemShare(url:room.invitation)}
         }
     }
+    private func shareURL(for item:Title,loaded:URL)async throws -> URL{
+        guard loaded.isFileURL else{return loaded}
+        if app.subscription?.source == .demo {return Site.root.appendingPathComponent("watch-demo.mp4")}
+        guard let remote=try await app.library.streams(item).first,!remote.isFileURL else{throw Problem.message("هذا الملف المحلي لا يملك رابط مشاركة.")}
+        return remote
+    }
     private func invite() async {guard let url=engine.currentURL else{shareMessage="افتح المحتوى أولًا.";return};creating=true;shareMessage="";defer{creating=false}
-        do{var source=url
-            if url.isFileURL && app.subscription?.source != .demo {
-                guard let remote=try await app.library.streams(current).first, !remote.isFileURL else{throw Problem.message("هذا الملف المحلي لا يملك رابط مشاركة.")}
-                source=remote
-            }
+        do{let source=try await shareURL(for:current,loaded:url)
             let r=try await WatchRoom.open(current,url:source,position:engine.elapsed,playing:engine.running,rate:engine.speed)
-            guard app.playing != nil,engine.currentURL==url else{await r.close();return};room=r
+            guard app.playing != nil,engine.currentURL==url else{await r.close();return};sharedItemID=current.id;room=r
         }catch{shareMessage=error.localizedDescription}
     }
 }
