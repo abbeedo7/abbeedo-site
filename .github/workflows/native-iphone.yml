@@ -23,6 +23,14 @@ jobs:
             ios/Resources/MobileVLCKit-LICENSE.txt
           key: mobile-vlckit-3.7.3-0d040599-macos
       - run: bash ios/prepare.sh
+      - name: Check native subscription protocols
+        run: |
+          set -euo pipefail
+          python3 ios/Checks/Fixture.py "$RUNNER_TEMP/fixture-port" &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          swiftc ios/Sources/Library.swift ios/Checks/ProviderCheck.swift -o "$RUNNER_TEMP/provider-check"
+          "$RUNNER_TEMP/provider-check" "$(cat "$RUNNER_TEMP/fixture-port")"
       - name: Build device application
         working-directory: ios
         run: |
@@ -64,6 +72,15 @@ jobs:
           set -eo pipefail
           phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(devices,reverse=True) if ".iOS-" in k for d in devices[k] if d["name"].startswith("iPhone") and d["isAvailable"]))')
           xcodebuild -project Abonasser.xcodeproj -scheme Abonasser -configuration Debug -destination "platform=iOS Simulator,id=$phone" -derivedDataPath "$RUNNER_TEMP/simulator" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/NativeFlows.xcresult" test > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E 'error:|failed|Failed|XCTAssert|Timed out' "$RUNNER_TEMP/test.log" | tail -55; exit 1; }
+      - name: Export simulator screenshots
+        if: success()
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/NativeFlows.xcresult" --output-path "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: iPhone-screenshots
+          path: ${{ runner.temp }}/screens
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CatalogScreen:View {
     @EnvironmentObject var app:AppState
+    @AppStorage("abbeedo.groups") private var showCategories=true
     let kind:Kind
     @State var items:[Title]=[]
     @State var groups:[String]=[]
@@ -16,7 +17,7 @@ struct CatalogScreen:View {
     @State var rated=false
     var filtered:[Title] {
         let hidden=Set(app.shelf.hidden.map(\.id)), favorites=Set(app.shelf.favorites.map(\.id))
-        var rows=items.filter{!hidden.contains($0.id) && (!app.prefs.parental || !$0.adult) && (!onlyFavorites || favorites.contains($0.id)) && (selected.isEmpty || selected==$0.group) && (year.isEmpty || year==$0.year) && (!rated || (Double($0.rating) ?? 0)>=7) && (query.isEmpty || ($0.name+" "+$0.cast).localizedCaseInsensitiveContains(query))}
+        var rows=items.filter{!hidden.contains($0.id) && (!app.prefs.parental || !$0.adult) && (!onlyFavorites || favorites.contains($0.id)) && (!showCategories || selected.isEmpty || selected==$0.group) && (year.isEmpty || year==$0.year) && (!rated || (Double($0.rating) ?? 0)>=7) && (query.isEmpty || ($0.name+" "+$0.cast).localizedCaseInsensitiveContains(query))}
         if sort==1 {rows.sort{$0.name.localizedStandardCompare($1.name) == .orderedAscending}}
         if sort==2 {rows.sort{$0.added>$1.added}}
         return rows
@@ -32,7 +33,7 @@ struct CatalogScreen:View {
         if loading {ProgressView("جارٍ تحميل القائمة…").padding();Spacer()}
         else if !issue.isEmpty {Text(issue);Action(title:"إعادة المحاولة"){Task{await load()}};Spacer()}
         else {let rows=filtered
-            HStack(alignment:.top,spacing:8){ScrollView{LazyVStack(spacing:7){ForEach([""]+groups,id:\.self){g in Button(g.isEmpty ? "الكل":g){selected=g;pageSize=60}.font(.footnote).padding(.horizontal,3).frame(maxWidth:.infinity,minHeight:35).panel(12,selected:selected==g)}}}.frame(width:82)
+            HStack(alignment:.top,spacing:8){if showCategories {ScrollView{LazyVStack(spacing:7){ForEach([""]+groups,id:\.self){g in Button(g.isEmpty ? "الكل":g){selected=g;pageSize=60}.font(.footnote).padding(.horizontal,3).frame(maxWidth:.infinity,minHeight:35).panel(12,selected:selected==g)}}}.frame(width:82)}
                 ScrollView{LazyVStack(alignment:.leading,spacing:8){Text("\(selected.isEmpty ? kind.title:selected) · \(rows.count)").font(.caption)
                     if rows.isEmpty{Text("لا توجد عناصر تطابق هذا الاختيار.").padding(.vertical)}
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:kind == .live ? 1:2),spacing:8){

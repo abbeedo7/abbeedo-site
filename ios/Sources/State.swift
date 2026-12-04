@@ -59,7 +59,15 @@ enum Vault {
     var color:Color {Color(hex:prefs.accent)}
     func restore()async {
         guard let id=UserDefaults.standard.string(forKey:"abbeedo.selected"),let a=saved.first(where:{$0.scope==id}) else{return}
-        do {try await signIn(a,remember:true)} catch {if !Task.isCancelled {note=error.localizedDescription}}
+        do {try await signIn(a,remember:true)} catch {
+            guard !Task.isCancelled else{return}
+            if let network=error as? URLError,[.notConnectedToInternet,.networkConnectionLost,.timedOut,.cannotFindHost,.cannotConnectToHost].contains(network.code) {
+                subscription=a;library=Library(a);loadHousehold()
+                if !shelf.offline.isEmpty {path=[.shelf("التنزيلات")];return}
+                signOut()
+            }
+            note=error.localizedDescription
+        }
     }
     func signIn(_ initial:Subscription, remember:Bool)async throws {
         let ticket=UUID();attempt=ticket;checking=true
@@ -78,9 +86,13 @@ enum Vault {
             let list=[a]+saved.filter{$0.scope != a.scope};try Vault.write("subscriptions",JSONEncoder().encode(list));saved=list
             UserDefaults.standard.set(a.scope,forKey:"abbeedo.selected")
         } else {UserDefaults.standard.removeObject(forKey:"abbeedo.selected")}
-        library=service;subscription=a;accountInfo=info;house=Household()
+        library=service;subscription=a;accountInfo=info;loadHousehold()
+        let start=UserDefaults.standard.string(forKey:"abbeedo.start") ?? "home"
+        path=Kind(rawValue:start).map{[.catalog($0)]} ?? [];refreshID=UUID()
+    }
+    private func loadHousehold(){
+        house=Household()
         if let url=try? storeURL(),let d=try? Data(contentsOf:url),let stored=try? JSONDecoder().decode(Household.self,from:d){house=stored}
-        path=[];refreshID=UUID()
     }
     func signOut(){attempt=UUID();checking=false;playing=nil;subscription=nil;library=Library(.demo);house=Household();path=[];UserDefaults.standard.removeObject(forKey:"abbeedo.selected")}
     func forget(_ account:Subscription) throws {

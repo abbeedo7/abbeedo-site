@@ -95,6 +95,7 @@ struct PlayerScreen:View {
     @State private var revision=0
     @State private var search=""
     @State private var timerEnd:Date?
+    @State private var shareMessage=""
     @State private var feedback=""
     @State private var room:WatchRoom?
     @State private var creating=false
@@ -131,7 +132,7 @@ struct PlayerScreen:View {
             if engine.ended,current.kind == .episode,app.prefs.autoNext,let i=launch.queue.firstIndex(where:{$0.id==current.id}),i+1<launch.queue.count{select(launch.queue[i+1])}
             if count%20==0{app.position(current,engine.elapsed)}
         }}
-        .task(id:room?.id){guard let r=room else{return};while !Task.isCancelled {do{try await Task.sleep(for:.seconds(2));try await r.sync(position:engine.elapsed,duration:engine.length,playing:engine.running,rate:engine.speed)}catch{if !Task.isCancelled{feedback="انقطع اتصال جلسة المشاهدة المشتركة.";room=nil;await r.close()};return}}}
+        .task(id:room?.id){guard let r=room else{return};while !Task.isCancelled {do{try await Task.sleep(for:.seconds(2));try await r.sync(position:engine.elapsed,duration:engine.length,playing:engine.running,rate:engine.speed)}catch{if !Task.isCancelled{shareMessage="انقطع اتصال جلسة المشاهدة المشتركة.";room=nil;await r.close()};return}}}
         .onDisappear{app.position(current,engine.elapsed);engine.stop();endRoom()}
         .sheet(item:$sheet){page in sheetBody(page).environment(\.layoutDirection,.rightToLeft).presentationDetents([.medium,.large])}
     }
@@ -160,15 +161,20 @@ struct PlayerScreen:View {
         case .social:VStack(spacing:16){Text("شاهد معي").brandFont(23)
             if let room {ShareLink(item:room.invitation){Label("مشاركة دعوة مع صديق",systemImage:"square.and.arrow.up")};Button("إنهاء الجلسة"){endRoom()}}
             else {Text("شارك رابطًا خاصًا لمشاهدة هذا المحتوى مع صديق.").font(.footnote);Button(creating ? "جارٍ إنشاء الدعوة…":"إنشاء دعوة مشاهدة"){Task{await invite()}}.disabled(creating)}
-            if !feedback.isEmpty{Text(feedback).font(.footnote)}
+            if !shareMessage.isEmpty{Text(shareMessage).font(.footnote)}
         }.padding()
         case .share:if let room{SystemShare(url:room.invitation)}
         }
     }
-    private func invite() async {guard let url=engine.currentURL else{feedback="افتح المحتوى أولًا.";return};creating=true;feedback="";defer{creating=false}
-        do{let r=try await WatchRoom.open(current,url:url,position:engine.elapsed,playing:engine.running,rate:engine.speed)
+    private func invite() async {guard let url=engine.currentURL else{shareMessage="افتح المحتوى أولًا.";return};creating=true;shareMessage="";defer{creating=false}
+        do{var source=url
+            if url.isFileURL && app.subscription?.source != .demo {
+                guard let remote=try await app.library.streams(current).first, !remote.isFileURL else{throw Problem.message("هذا الملف المحلي لا يملك رابط مشاركة.")}
+                source=remote
+            }
+            let r=try await WatchRoom.open(current,url:source,position:engine.elapsed,playing:engine.running,rate:engine.speed)
             guard app.playing != nil,engine.currentURL==url else{await r.close();return};room=r
-        }catch{feedback=error.localizedDescription}
+        }catch{shareMessage=error.localizedDescription}
     }
 }
 

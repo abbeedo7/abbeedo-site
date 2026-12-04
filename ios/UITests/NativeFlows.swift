@@ -1,6 +1,26 @@
 import XCTest
 
 final class NativeFlows: XCTestCase {
+    func testMovieAndSeriesPlayback() throws {
+        let app=XCUIApplication()
+        app.launch()
+        app.buttons["demo-login"].tap()
+        app.buttons["home-movie"].tap()
+        let movie=app.buttons.containing(NSPredicate(format:"label CONTAINS %@", "رحلة الضوء")).firstMatch
+        XCTAssertTrue(movie.waitForExistence(timeout:8));movie.tap()
+        app.buttons["تشغيل"].tap()
+        XCTAssertTrue(app.descendants(matching:.any)["decoded-video"].waitForExistence(timeout:18))
+        app.buttons["إغلاق المشغل"].tap()
+        app.buttons["رجوع"].tap()
+        app.buttons["رجوع"].tap()
+        app.buttons["home-series"].tap()
+        let series=app.buttons.containing(NSPredicate(format:"label CONTAINS %@", "حكايات المدينة")).firstMatch
+        XCTAssertTrue(series.waitForExistence(timeout:8));series.tap()
+        let play=app.buttons["تشغيل الحلقة الأولى"]
+        XCTAssertTrue(play.waitForExistence(timeout:8));play.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["decoded-video"].waitForExistence(timeout:18))
+    }
+
     func testOfflineJourney() throws {
         let app=XCUIApplication()
         app.launch()

@@ -76,7 +76,7 @@ struct SettingsScreen:View{
     var body:some View{ScrollView{VStack(alignment:.leading,spacing:13){
         Text("تفضيلاتك، بالطريقة التي تناسبك.").brandFont(20)
         Text("إعدادات الجهاز والاشتراك في صفحة واحدة").font(.footnote)
-        ForEach(groups.indices,id:\.self){i in VStack(alignment:.leading,spacing:8){Text(groups[i].0).foregroundStyle(app.color).brandFont(17)
+        ForEach(groups.indices,id:\.self){i in VStack(alignment:.leading,spacing:8){Text(LocalizedStringKey(groups[i].0)).foregroundStyle(app.color).brandFont(17)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:100))],spacing:8){ForEach(groups[i].1){tile in
                 Button{open(tile)}label:{VStack(spacing:8){Art(name:tile.id,size:27).foregroundStyle(app.color);Text(LocalizedStringKey(tile.name)).multilineTextAlignment(.center).brandFont(13,app.prefs.scale)}
                     .padding(5).frame(maxWidth:.infinity,minHeight:84).panel()}
@@ -110,7 +110,7 @@ struct SettingEditor:View{
     @AppStorage("abbeedo.screensaver") var screensaver=false
     @AppStorage("abbeedo.idleMinutes") var idle=10
     @AppStorage("abbeedo.groups") var categories=true
-    var body:some View{NavigationStack{Form{controls;if !status.isEmpty{Text(status).font(.footnote)}}.navigationTitle(tile.name).toolbar{Button("تم"){dismiss()}}}
+    var body:some View{NavigationStack{Form{controls;if !status.isEmpty{Text(status).font(.footnote)}}.navigationTitle(LocalizedStringKey(tile.name)).toolbar{Button("تم"){dismiss()}}}
         .confirmationDialog("تأكيد الحذف من الملف الحالي؟",isPresented:$confirm){Button("حذف",role:.destructive){if tile.id=="history"{app.edit{$0.history=[];$0.positions=[:]}}else{for item in app.shelf.offline{app.removeDownload(item)};app.edit{$0=Shelf()}};dismiss()}}}
     @ViewBuilder var controls:some View {switch tile.id{
         case "language":Picker(tile.name,selection:$language){Text("العربية").tag("ar");Text("English").tag("en")}
