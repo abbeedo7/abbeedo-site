@@ -123,6 +123,8 @@ actor Library {
         var query = extra; query["username"] = sub.username; query["password"] = sub.password
         if !action.isEmpty { query["action"] = action }
         url.queryItems = query.map { URLQueryItem(name:$0.key,value:$0.value) }
+        // Xtream panels decode query strings as form data and treat bare plus as space.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
         guard let address = url.url else { throw Problem.message("عنوان الاشتراك غير صالح.") }
         return try JSONSerialization.jsonObject(with: await HTTP.data(address))
     }
@@ -133,6 +135,7 @@ actor Library {
         c.path=path+"/server/load.php"
         var params=extra;params["type"]=type;params["action"]=action;params["JsHttpRequest"]="1-xml"
         c.queryItems=params.map { URLQueryItem(name:$0.key,value:$0.value) }
+        c.percentEncodedQuery=c.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
         guard let url=c.url else { throw Problem.message("عنوان البوابة غير صالح.") }
         var headers=["Cookie":"mac="+sub.mac+"; stb_lang=en; timezone=GMT"]
         if let token { headers["Authorization"]="Bearer "+token }
