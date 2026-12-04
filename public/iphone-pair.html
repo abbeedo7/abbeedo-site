@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>إضافة اشتراك للآيفون · ابوناصر TV</title>
+<link rel="stylesheet" href="/pair.css"><link rel="stylesheet" href="/iphone-pair.css">
+<script defer src="/qrcode.js"></script><script defer src="/iphone-pair.js"></script>
+</head>
+<body><main>
+<header><img src="/brand.png" width="64" height="64" alt=""><h1>إضافة اشتراك للآيفون</h1></header>
+<p id="status" role="status" aria-live="polite">افتح هذه الصفحة بمسح الرمز من التطبيق.</p>
+<form id="subscription" autocomplete="off" hidden>
+<label class="field">نوع الاشتراك<select id="type"><option value="provider">اشتراك ابوناصر</option><option value="xtream">Xtream Codes</option><option value="m3u">قائمة M3U</option><option value="direct">رابط بث مباشر</option><option value="stalker">Stalker Portal</option></select></label>
+<label class="field" hidden>رابط الخادم أو البث<input id="server" type="url" dir="ltr" maxlength="2048" spellcheck="false"></label>
+<label class="field">اسم المستخدم<input id="username" dir="ltr" maxlength="120" autocapitalize="none" spellcheck="false"></label>
+<label class="field">كلمة المرور<input id="password" type="password" dir="ltr" maxlength="256"></label>
+<label class="field" hidden>عنوان MAC<input id="mac" dir="ltr" maxlength="17" pattern="([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"></label>
+<button class="primary" type="submit">إرسال الاشتراك</button>
+</form>
+<section id="confirmation" hidden><h2>رمز التأكيد</h2><p>إذا بقي الآيفون على شاشة الربط، اضغط «مسح رمز التأكيد» في التطبيق وامسح هذا الرمز.</p>
+<div id="qr"></div><p id="long" hidden>انسخ رمز التأكيد والصقه في شاشة الربط على الآيفون.</p>
+<button id="copy" type="button">نسخ رمز التأكيد</button><textarea id="code" readonly hidden dir="ltr" aria-label="رمز التأكيد"></textarea>
+<button id="edit" type="button">تعديل بيانات الاشتراك</button></section>
+</main></body></html>
