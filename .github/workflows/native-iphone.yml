@@ -27,7 +27,7 @@ jobs:
         working-directory: ios
         run: |
           set -eo pipefail
-          xcodebuild -project Abonasser.xcodeproj -scheme Abonasser -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/device-build.log" 2>&1 || { grep -E 'error:|fatal error:|failed' "$RUNNER_TEMP/device-build.log" | tail -60; exit 1; }
+          xcodebuild -project Abonasser.xcodeproj -scheme Abonasser -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/device-build.log" 2>&1 || { grep -E 'error:|fatal error:|failed' "$RUNNER_TEMP/device-build.log" | awk '!seen[$0]++' | head -120; exit 1; }
       - name: Verify device application and package
         working-directory: ios
         run: |

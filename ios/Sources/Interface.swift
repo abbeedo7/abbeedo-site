@@ -126,7 +126,11 @@ extension Route {var title:String{switch self{case .settings:return "الإعد�
 struct LoginScreen:View {
     @EnvironmentObject var app:AppState
     @Binding var modal:Modal?
-    @State private var form=Subscription(),remember=true,showPass=false,files=false,issue=""
+    @State private var form=Subscription()
+    @State private var remember=true
+    @State private var showPass=false
+    @State private var files=false
+    @State private var issue=""
     func submit(_ a:Subscription){issue="";Task{do{try await app.signIn(a,remember:remember)}catch{issue=error.localizedDescription}}}
     var body:some View{CenterPage{
         Brand()

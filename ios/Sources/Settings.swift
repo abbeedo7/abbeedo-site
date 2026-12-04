@@ -23,7 +23,9 @@ struct AccountsScreen:View{
 struct PairScreen:View{
     @EnvironmentObject var app:AppState
     @Environment(\.dismiss) var dismiss
-    @State var ticket:PairTicket?,status="جارٍ إنشاء جلسة الربط…",revision=0
+    @State var ticket:PairTicket?
+    @State var status="جارٍ إنشاء جلسة الربط…"
+    @State var revision=0
     var body:some View {VStack(spacing:16){Text("إضافة عبر QR").brandFont(24)
         if let ticket,let image=ticket.qr {Image(uiImage:image).interpolation(.none).resizable().scaledToFit().padding(15).background(.white).clipShape(RoundedRectangle(cornerRadius:16)).frame(maxWidth:290)
             Text("امسح الرمز بالجهاز الآخر وأدخل بيانات اشتراكك هناك.").multilineTextAlignment(.center);ShareLink(item:ticket.url){Label("مشاركة رابط الربط",systemImage:"square.and.arrow.up")}}
@@ -43,14 +45,17 @@ struct ContactScreen:View {
 }
 struct ReleaseScreen:View {
     @EnvironmentObject var app:AppState
-    @State var release:Release?,status="جارٍ التحقق…",revision=0
+    @State var release:Release?
+    @State var status="جارٍ التحقق…"
+    @State var revision=0
     var body:some View{VStack(spacing:15){Text("تحديث التطبيق").brandFont(24);Text("الإصدار "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""));Text(status)
         if let release {Text(release.notesAR ?? "");Link("تنزيل التحديث",destination:release.downloadURL)};Button("التحقق من التحديثات"){revision+=1}
     }.padding().task(id:revision){do{release=try await Updates.check(notify:app.prefs.alerts);status=release.map{"يتوفر إصدار "+$0.version} ?? "لا يوجد تحديث متاح."}catch{status=error.localizedDescription}}}
 }
 struct NewsScreen:View {
     @EnvironmentObject var app:AppState
-    @State var rows:[String]=[],status="جارٍ التحميل…"
+    @State var rows:[String]=[]
+    @State var status="جارٍ التحميل…"
     var body:some View{VStack(spacing:14){Text("التنبيهات").brandFont(24); Text(status)
         ForEach(Array(rows.enumerated()),id:\.offset){Text($0.element)}
         Button(app.prefs.alerts ? "إيقاف تنبيهات التحديث":"تفعيل تنبيهات التحديث"){Task{if app.prefs.alerts{app.prefs.alerts=false}else{do{app.prefs.alerts=try await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound,.badge]);if !app.prefs.alerts{status="يمكنك السماح بالإشعارات في إعدادات الآيفون."}}catch{status=error.localizedDescription}}}}
@@ -97,7 +102,9 @@ struct SettingEditor:View{
     let tile:SettingTile
     @EnvironmentObject var app:AppState
     @Environment(\.dismiss) var dismiss
-    @State var pin="",status="",confirm=false
+    @State var pin=""
+    @State var status=""
+    @State var confirm=false
     @AppStorage("abbeedo.language") var language="ar"
     @AppStorage("abbeedo.start") var start="home"
     @AppStorage("abbeedo.screensaver") var screensaver=false

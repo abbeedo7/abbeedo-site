@@ -17,8 +17,14 @@ struct DecoderSurface:UIViewRepresentable{
 }
 @MainActor final class Playback:ObservableObject{
     let av=AVPlayer(),vlc=VLCBridge()
-    @Published var useVLC=false, running=false, waiting=true, ended=false
-    @Published var elapsed=0.0,length=0.0,speed=1.0,issue=""
+    @Published var useVLC=false
+    @Published var running=false
+    @Published var waiting=true
+    @Published var ended=false
+    @Published var elapsed=0.0
+    @Published var length=0.0
+    @Published var speed=1.0
+    @Published var issue=""
     private(set) var currentURL:URL?
     private var options:[URL]=[],index=0,started=Date(),active=false,intended=true,attemptedVLC=false
     private var buffer=5.0,decoder="auto",resumePosition=0.0
@@ -84,9 +90,17 @@ struct PlayerScreen:View {
     let launch:Playing
     @EnvironmentObject var app:AppState
     @StateObject var engine=Playback()
-    @State private var current:Title,previous:Title?,revision=0,search="",timerEnd:Date?
-    @State private var feedback="",room:WatchRoom?,creating=false,guide:[String]=[]
-    @State private var sheet:PlayerSheet?,full=false
+    @State private var current:Title
+    @State private var previous:Title?
+    @State private var revision=0
+    @State private var search=""
+    @State private var timerEnd:Date?
+    @State private var feedback=""
+    @State private var room:WatchRoom?
+    @State private var creating=false
+    @State private var guide:[String]=[]
+    @State private var sheet:PlayerSheet?
+    @State private var full=false
     init(launch:Playing){self.launch=launch;_current=State(initialValue:launch.item)}
     var body:some View {ZStack{Color.black.ignoresSafeArea()
         VStack(spacing:6){

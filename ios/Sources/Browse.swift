@@ -3,8 +3,17 @@ import SwiftUI
 struct CatalogScreen:View {
     @EnvironmentObject var app:AppState
     let kind:Kind
-    @State var items:[Title]=[], groups:[String]=[], selected="",query="",sort=0,onlyFavorites=false
-    @State var pageSize=60, issue="",loading=true,year="",rated=false
+    @State var items:[Title]=[]
+    @State var groups:[String]=[]
+    @State var selected=""
+    @State var query=""
+    @State var sort=0
+    @State var onlyFavorites=false
+    @State var pageSize=60
+    @State var issue=""
+    @State var loading=true
+    @State var year=""
+    @State var rated=false
     var filtered:[Title] {
         let hidden=Set(app.shelf.hidden.map(\.id)), favorites=Set(app.shelf.favorites.map(\.id))
         var rows=items.filter{!hidden.contains($0.id) && (!app.prefs.parental || !$0.adult) && (!onlyFavorites || favorites.contains($0.id)) && (selected.isEmpty || selected==$0.group) && (year.isEmpty || year==$0.year) && (!rated || (Double($0.rating) ?? 0)>=7) && (query.isEmpty || ($0.name+" "+$0.cast).localizedCaseInsensitiveContains(query))}
@@ -57,7 +66,11 @@ struct Tile:View {
 struct DetailsScreen:View {
     @EnvironmentObject var app:AppState
     let item:Title
-    @State private var detail:Title?, episodes:[Title]=[], issue="", busy=true, revision=0
+    @State private var detail:Title?
+    @State private var episodes:[Title]=[]
+    @State private var issue=""
+    @State private var busy=true
+    @State private var revision=0
     var body:some View{ScrollView{VStack(alignment:.leading,spacing:12){
         if let url=(detail ?? item).artwork,!app.prefs.saver {AsyncImage(url:url){img in img.resizable().scaledToFit()}placeholder:{ProgressView()}.frame(maxWidth:.infinity).frame(height:180)}
         Text((detail ?? item).name).brandFont(25,app.prefs.scale);Text([item.year,item.group,item.rating].filter{!$0.isEmpty}.joined(separator:" · ")).font(.caption)
@@ -84,7 +97,8 @@ struct CollectionScreen:View {
 struct DiscoverScreen:View {
     @EnvironmentObject var app:AppState
     let recommended:Bool
-    @State private var items:[Title]=[],message="جارٍ التحميل…"
+    @State private var items:[Title]=[]
+    @State private var message="جارٍ التحميل…"
     var body:some View{ScrollView{if items.isEmpty {Text(message).padding()};LazyVGrid(columns:[GridItem(.adaptive(minimum:135))]){ForEach(items){Tile(item:$0)}}}.task{do{
         async let movies=app.library.catalog(.movie);async let series=app.library.catalog(.series)
         var all=try await (movies+series).filter(app.allowed)
@@ -95,7 +109,10 @@ struct DiscoverScreen:View {
 }
 struct GuideScreen:View {
     @EnvironmentObject var app:AppState
-    @State var channels:[Title]=[],selected:Title?,rows:[String]=[],status="جارٍ التحميل…"
+    @State var channels:[Title]=[]
+    @State var selected:Title?
+    @State var rows:[String]=[]
+    @State var status="جارٍ التحميل…"
     var body:some View{ScrollView{VStack{Menu{ForEach(channels){v in Button(v.name){selected=v}}}label:{Text(selected?.name ?? "اختر قناة").padding().panel()};Text(status).font(.caption)
         ForEach(Array(rows.enumerated()),id:\.offset){row in Text(row.element).padding(8).frame(maxWidth:.infinity,alignment:.leading).panel()}
     }}.task{do{channels=try await app.library.catalog(.live).filter(app.allowed);selected=channels.first;status=""}catch{status=error.localizedDescription}}
