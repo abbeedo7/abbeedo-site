@@ -8,11 +8,36 @@
   const expires = Number(params.get('until'));
   const form = get('subscription'), confirmation = get('confirmation');
   const valid = (text, n) => typeof text === 'string' && text.length === n && /^[A-Za-z0-9_-]+$/.test(text);
+  const tag = params.get('lang') || navigator.language || 'ar';
+  let words, statusIndex = 1;
+  function message(index) {
+    statusIndex = index;
+    get('status').textContent = words?.[index] ?? messages[index];
+  }
+  const messages = ["إضافة اشتراك للآيفون", "افتح هذه الصفحة بمسح الرمز من التطبيق.", "نوع الاشتراك", "اشتراك ابوناصر", "قائمة M3U", "رابط بث مباشر", "رابط الخادم أو البث", "اسم المستخدم", "كلمة المرور", "عنوان MAC", "إرسال الاشتراك", "رمز التأكيد", "إذا بقي الآيفون على شاشة الربط، اضغط «مسح رمز التأكيد» في التطبيق وامسح هذا الرمز.", "انسخ رمز التأكيد والصقه في شاشة الربط على الآيفون.", "نسخ رمز التأكيد", "تعديل بيانات الاشتراك", "انتهت جلسة الربط. أنشئ رمزًا جديدًا من التطبيق.", "تم نسخ رمز التأكيد.", "أدخل بيانات الاشتراك.", "رمز التأكيد جاهز.", "أُرسل الاشتراك. افتح شاشة الربط على الآيفون لإكمال الدخول.", "تعذّر إنشاء رمز التأكيد. تحقّق من الرابط والبيانات.", "أدخل بيانات الاشتراك لإضافته على الآيفون.", "افتح الرابط في متصفح حديث يدعم التشفير."];
+  async function loadLanguage() {
+    if (tag === 'ar') return;
+    try {
+      const catalog = await (await fetch('/iphone-pair-languages.json',{credentials:'omit',referrerPolicy:'no-referrer'})).json();
+      const current = Intl.getCanonicalLocales(tag)[0];
+      const options = [tag,current, new Intl.Locale(current).maximize().baseName.split('-').slice(0,2).join('-'),current.split('-')[0],'en'];
+      const match = options.find(id => Array.isArray(catalog[id]));
+      if (!match) return;
+      words = catalog[match];
+      document.documentElement.lang = match;
+      const script = new Intl.Locale(match).maximize().script;
+      document.documentElement.dir = ['Arab','Hebr','Thaa','Syrc','Nkoo','Adlm','Rohg'].includes(script) ? 'rtl' : 'ltr';
+      document.querySelectorAll('[data-msg]').forEach(el => {el.textContent = words[Number(el.dataset.msg)];});
+      document.title = words[0]+' · ابوناصر TV';
+      get('code').setAttribute('aria-label',words[11]);
+      message(statusIndex);
+    } catch { /* The pairing form also works without downloading a translation. */ }
+  }
+  loadLanguage();
   if (!valid(id, 22) || !valid(token, 43) || !valid(rawKey, 43) || !Number.isSafeInteger(expires)) return;
   const encode = bytes => btoa(Array.from(bytes, b => String.fromCharCode(b)).join('')).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   const decode = text => Uint8Array.from(atob(text.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
   let key, delivery, revision = 0;
-  const message = text => { get('status').textContent = text; };
   function clearReply() {
     get('code').value = '';
     get('code').hidden = true;
@@ -21,7 +46,7 @@
   }
   function expire() {
     revision++; delivery?.abort(); key = null; form.reset(); form.hidden = true; clearReply();
-    message('انتهت جلسة الربط. أنشئ رمزًا جديدًا من التطبيق.');
+    message(16);
   }
   const remaining = expires - Date.now();
   if (remaining <= 0 || remaining > 21 * 60000) { expire(); return; }
@@ -36,12 +61,12 @@
   }
   get('type').onchange = fields;
   get('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(get('code').value); message('تم نسخ رمز التأكيد.'); }
+    try { await navigator.clipboard.writeText(get('code').value); message(17); }
     catch { get('code').hidden = false; get('code').select(); }
   };
   get('edit').onclick = () => {
     if (Date.now() >= expires) return expire();
-    revision++; delivery?.abort(); form.querySelector('button').disabled = false; clearReply(); form.hidden = false; fields(); message('أدخل بيانات الاشتراك.');
+    revision++; delivery?.abort(); form.querySelector('button').disabled = false; clearReply(); form.hidden = false; fields(); message(18);
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -65,15 +90,15 @@
         get('long').hidden = true;
       } catch { get('long').hidden = false; }
       form.reset(); form.hidden = true; confirmation.hidden = false;
-      message('رمز التأكيد جاهز.');
+      message(19);
       delivery = new AbortController();
       const deadline = setTimeout(() => delivery.abort(), 6000);
       try {
         const response = await fetch('/api/device-pairings/'+id,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(payload),signal:delivery.signal,credentials:'omit',redirect:'error',cache:'no-store'});
-        if (attempt === revision && response.ok) message('أُرسل الاشتراك. افتح شاشة الربط على الآيفون لإكمال الدخول.');
+        if (attempt === revision && response.ok) message(20);
       } catch { /* The optical code is ready even when relay delivery is unavailable. */ }
       finally { clearTimeout(deadline); }
-    } catch { if (attempt === revision) message('تعذّر إنشاء رمز التأكيد. تحقّق من الرابط والبيانات.'); }
+    } catch { if (attempt === revision) message(21); }
     finally { button.disabled = false; }
   };
   addEventListener('pagehide',expire,{once:true});
@@ -81,8 +106,8 @@
     try {
       key = await crypto.subtle.importKey('raw',decode(rawKey),'AES-GCM',false,['encrypt']);
       if (Date.now() >= expires) return expire();
-      fields(); form.hidden = false; message('أدخل بيانات الاشتراك لإضافته على الآيفون.');
-    } catch { message('افتح الرابط في متصفح حديث يدعم التشفير.'); }
+      fields(); form.hidden = false; message(22);
+    } catch { message(23); }
   }
   open();
 })();

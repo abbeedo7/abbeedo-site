@@ -8,18 +8,18 @@
 <script defer src="/qrcode.js"></script><script defer src="/iphone-pair.js"></script>
 </head>
 <body><main>
-<header><img src="/brand.png" width="64" height="64" alt=""><h1>إضافة اشتراك للآيفون</h1></header>
-<p id="status" role="status" aria-live="polite">افتح هذه الصفحة بمسح الرمز من التطبيق.</p>
+<header><img src="/brand.png" width="64" height="64" alt=""><h1 data-msg="0">إضافة اشتراك للآيفون</h1></header>
+<p id="status" role="status" aria-live="polite" data-msg="1">افتح هذه الصفحة بمسح الرمز من التطبيق.</p>
 <form id="subscription" autocomplete="off" hidden>
-<label class="field">نوع الاشتراك<select id="type"><option value="provider">اشتراك ابوناصر</option><option value="xtream">Xtream Codes</option><option value="m3u">قائمة M3U</option><option value="direct">رابط بث مباشر</option><option value="stalker">Stalker Portal</option></select></label>
-<label class="field" hidden>رابط الخادم أو البث<input id="server" type="url" dir="ltr" maxlength="2048" spellcheck="false"></label>
-<label class="field">اسم المستخدم<input id="username" dir="ltr" maxlength="120" autocapitalize="none" spellcheck="false"></label>
-<label class="field">كلمة المرور<input id="password" type="password" dir="ltr" maxlength="256"></label>
-<label class="field" hidden>عنوان MAC<input id="mac" dir="ltr" maxlength="17" pattern="([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"></label>
-<button class="primary" type="submit">إرسال الاشتراك</button>
+<label class="field"><span data-msg="2">نوع الاشتراك</span><select id="type"><option value="provider" data-msg="3">اشتراك ابوناصر</option><option value="xtream">Xtream Codes</option><option value="m3u" data-msg="4">قائمة M3U</option><option value="direct" data-msg="5">رابط بث مباشر</option><option value="stalker">Stalker Portal</option></select></label>
+<label class="field" hidden><span data-msg="6">رابط الخادم أو البث</span><input id="server" type="url" dir="ltr" maxlength="2048" spellcheck="false"></label>
+<label class="field"><span data-msg="7">اسم المستخدم</span><input id="username" dir="ltr" maxlength="120" autocapitalize="none" spellcheck="false"></label>
+<label class="field"><span data-msg="8">كلمة المرور</span><input id="password" type="password" dir="ltr" maxlength="256"></label>
+<label class="field" hidden><span data-msg="9">عنوان MAC</span><input id="mac" dir="ltr" maxlength="17" pattern="([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"></label>
+<button class="primary" type="submit" data-msg="10">إرسال الاشتراك</button>
 </form>
-<section id="confirmation" hidden><h2>رمز التأكيد</h2><p>إذا بقي الآيفون على شاشة الربط، اضغط «مسح رمز التأكيد» في التطبيق وامسح هذا الرمز.</p>
-<div id="qr"></div><p id="long" hidden>انسخ رمز التأكيد والصقه في شاشة الربط على الآيفون.</p>
-<button id="copy" type="button">نسخ رمز التأكيد</button><textarea id="code" readonly hidden dir="ltr" aria-label="رمز التأكيد"></textarea>
-<button id="edit" type="button">تعديل بيانات الاشتراك</button></section>
+<section id="confirmation" hidden><h2 data-msg="11">رمز التأكيد</h2><p data-msg="12">إذا بقي الآيفون على شاشة الربط، اضغط «مسح رمز التأكيد» في التطبيق وامسح هذا الرمز.</p>
+<div id="qr"></div><p id="long" hidden data-msg="13">انسخ رمز التأكيد والصقه في شاشة الربط على الآيفون.</p>
+<button id="copy" type="button" data-msg="14">نسخ رمز التأكيد</button><textarea id="code" readonly hidden dir="ltr" aria-label="رمز التأكيد"></textarea>
+<button id="edit" type="button" data-msg="15">تعديل بيانات الاشتراك</button></section>
 </main></body></html>
