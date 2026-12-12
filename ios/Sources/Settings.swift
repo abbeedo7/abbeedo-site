@@ -83,6 +83,7 @@ struct SettingEditor:View{
     let tile:SettingTile
     @EnvironmentObject var app:AppState
     @Environment(\.dismiss) var dismiss
+    @Environment(\.locale) private var locale
     @State var pin=""
     @State var status=""
     @State var confirm=false
@@ -96,6 +97,16 @@ struct SettingEditor:View{
         else {Form{controls;if !status.isEmpty{Text(LocalizedStringKey(status)).font(.footnote)}}}
     }.navigationTitle(LocalizedStringKey(tile.name)).toolbar{Button("تم"){dismiss()}}}
         .confirmationDialog("تأكيد الحذف من الملف الحالي؟",isPresented:$confirm){Button("حذف",role:.destructive){if tile.id=="history"{app.edit{$0.history=[];$0.positions=[:]}}else{for item in app.shelf.offline{app.removeDownload(item)};app.edit{$0=Shelf()}};dismiss()}}}
+    private func duration(_ value:Double, _ unit:NSCalendar.Unit) -> String {
+        let formatter = DateComponentsFormatter()
+        var calendar = Calendar.current
+        calendar.locale = locale
+        formatter.calendar = calendar
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = unit
+        let seconds = unit == .hour ? 3600.0 : unit == .minute ? 60.0 : 1.0
+        return formatter.string(from:value * seconds) ?? String(Int(value))
+    }
     @ViewBuilder var controls:some View {switch tile.id{
         case "palette":ColorPicker("اختيار لون",selection:Binding(get:{app.color},set:{app.prefs.accent=$0.hex}),supportsOpacity:false)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:32))]){ForEach(["#ff242d","#ec4899","#f97316","#f59e0b","#22c55e","#14b8a6","#38bdf8","#3b82f6","#8b5cf6","#ffffff"],id:\.self){hex in Button{app.prefs.accent=hex}label:{Circle().fill(Color(hex:hex)).frame(width:30,height:30)}.buttonStyle(.plain).accessibilityLabel(hex)}}
@@ -107,20 +118,20 @@ struct SettingEditor:View{
         case "layout":ForEach(app.prefs.homeOrder,id:\.self){key in HStack{Text(LocalizedStringKey(Kind(rawValue:key)?.title ?? key));Spacer();Button("تقديم"){if let i=app.prefs.homeOrder.firstIndex(of:key),i>0{app.prefs.homeOrder.swapAt(i,i-1)}}}}
         case "start":Picker(LocalizedStringKey(tile.name),selection:$start){Text("الرئيسية").tag("home");ForEach([Kind.movie,.live,.series]){Text(LocalizedStringKey($0.title)).tag($0.rawValue)}}
         case "screensaver":Toggle(LocalizedStringKey(tile.name),isOn:$screensaver)
-        case "timer":Picker(LocalizedStringKey(tile.name),selection:$idle){ForEach([1,5,10,20,30],id:\.self){Text("\($0) دقيقة").tag($0)}}
+        case "timer":Picker(LocalizedStringKey(tile.name),selection:$idle){ForEach([1,5,10,20,30],id:\.self){Text(duration(Double($0), .minute)).tag($0)}}
         case "decoder":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.decoder){Text("تلقائي").tag("auto");Text("AVPlayer").tag("av");Text("MobileVLCKit").tag("vlc")}
         case "aspect":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.aspect){Text("احتواء").tag("fit");Text("ملء الشاشة").tag("fill")}
         case "buffer":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.buffer){Text("زمن أقل").tag(1.5);Text("متوازن").tag(5.0);Text("ثبات أعلى").tag(12.0)}
-        case "seek":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.seek){ForEach([5.0,10,15,30,60],id:\.self){Text("\(Int($0)) ثانية").tag($0)}}
+        case "seek":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.seek){ForEach([5.0,10,15,30,60],id:\.self){Text(duration($0, .second)).tag($0)}}
         case "next":Toggle(LocalizedStringKey(tile.name),isOn:$app.prefs.autoNext)
         case "data":Toggle(LocalizedStringKey(tile.name),isOn:$app.prefs.saver)
         case "categories":Toggle(LocalizedStringKey(tile.name),isOn:$categories)
-        case "refresh":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.refreshHours){Text("يدوي").tag(0.0);ForEach([1.0,6,12,24],id:\.self){Text("\(Int($0)) ساعات").tag($0)}};Button("تحديث الآن"){Task{await app.refresh();status="تم تحديث القوائم."}}
+        case "refresh":Picker(LocalizedStringKey(tile.name),selection:$app.prefs.refreshHours){Text("يدوي").tag(0.0);ForEach([1.0,6,12,24],id:\.self){Text(duration($0, .hour)).tag($0)}};Button("تحديث الآن"){Task{await app.refresh();status="تم تحديث القوائم."}}
         case "pin":SecureField("رمز PIN",text:$pin).keyboardType(.numberPad)
             Button(Vault.read("app-pin")==nil ? "تفعيل القفل":"إلغاء القفل"){do{if let old=Vault.read("app-pin"){guard old==Data(digest(pin).utf8) else{status="الرمز غير صحيح.";return};try Vault.write("app-pin",nil)}else{guard pin.range(of:#"^\d{4,12}$"#,options:.regularExpression) != nil else{status="أدخل ٤ إلى ١٢ رقمًا.";return};try Vault.write("app-pin",Data(digest(pin).utf8))};dismiss()}catch{status=error.localizedDescription}}
         case "parental":Toggle(LocalizedStringKey(tile.name),isOn:$app.prefs.parental)
         case "privacy":Toggle(LocalizedStringKey(tile.name),isOn:$app.prefs.privacy)
-        case "history","delete":Button(tile.name,role:.destructive){confirm=true}
+        case "history","delete":Button(LocalizedStringKey(tile.name),role:.destructive){confirm=true}
         case "network":Button("فحص اتصال الموقع"){Task{do{_ = try await HTTP.data(Site.root.appendingPathComponent("ios-updates.json"));status="تم الاتصال بالموقع."}catch{status=error.localizedDescription}}}
         default:Text("اشتراك ابوناصر يحتاج اسم المستخدم وكلمة المرور. لـ Xtream أدخل عنوان الخادم أيضًا. يمكنك اختيار قائمة M3U أو فتح رابط بث مباشر.")
     }}

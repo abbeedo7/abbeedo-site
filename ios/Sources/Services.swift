@@ -31,7 +31,9 @@ struct PairTicket {
         let id = try bytes(16).url64, token = try bytes(32).url64, raw = try bytes(32)
         let until = Date().addingTimeInterval(20 * 60)
         var link = URLComponents(url: Site.root.appendingPathComponent("iphone-pair.html"), resolvingAgainstBaseURL: false)!
-        link.fragment = "id=\(id)&token=\(token)&key=\(raw.url64)&until=\(Int(until.timeIntervalSince1970 * 1000))"
+        let language = UserDefaults.standard.string(forKey:"abbeedo.language") ?? "ar"
+        let locale = Bundle.main.localizations.contains(language) ? language : "ar"
+        link.fragment = "id=\(id)&token=\(token)&key=\(raw.url64)&until=\(Int(until.timeIntervalSince1970 * 1000))&lang=\(locale)"
         guard let url = link.url else { throw Problem.message("تعذّر إنشاء رابط الربط.") }
         return PairTicket(id:id, token:token, key:SymmetricKey(data:raw), url:url, until:until)
     }

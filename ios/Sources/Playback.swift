@@ -115,7 +115,7 @@ struct PlayerScreen:View {
             ZStack{
                 if engine.useVLC {DecoderSurface(bridge:engine.vlc)}else{SystemVideo(player:engine.av,fill:app.prefs.aspect=="fill")}
                 if engine.waiting {ProgressView("جارٍ تحميل البث…").padding().background(.black.opacity(0.65),in:RoundedRectangle(cornerRadius:14)).allowsHitTesting(false)}
-                if !engine.issue.isEmpty || !feedback.isEmpty {VStack{Text(feedback.isEmpty ? engine.issue:feedback);Button("إعادة المحاولة"){revision+=1}}.padding().background(.black.opacity(0.88),in:RoundedRectangle(cornerRadius:16))}
+                if !engine.issue.isEmpty || !feedback.isEmpty {VStack{Text(LocalizedStringKey(feedback.isEmpty ? engine.issue:feedback));Button("إعادة المحاولة"){revision+=1}}.padding().background(.black.opacity(0.88),in:RoundedRectangle(cornerRadius:16))}
             }.accessibilityIdentifier("native-video")
             if engine.elapsed>0 && engine.issue.isEmpty {Text(time(engine.elapsed)).font(.caption2).accessibilityIdentifier("decoded-video")}
             if engine.useVLC {HStack{Button{engine.toggle()}label:{Image(systemName:engine.running ? "pause.fill":"play.fill")};if engine.length>0{Slider(value:Binding(get:{min(engine.elapsed,engine.length)},set:{engine.seek($0)}),in:0...engine.length)};Text(time(engine.elapsed)).font(.caption)}.padding(.horizontal)}
