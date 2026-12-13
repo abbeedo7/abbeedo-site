@@ -52,3 +52,24 @@ test('storage only signs an object with pinned metadata and verifies its size an
   await assert.rejects(downloadGrant({...item,delivery:{...item.delivery,key:'different'}},env),/Unverified/);
  } finally{globalThis.fetch=old;}
 });
+
+test('each public card opens its own Drive source and accounts for that file without an R2 grant', async () => {
+ const {sql, store} = fixture();
+ const files = JSON.parse(readFileSync(new URL('../../src/gtavipc/catalog.json',import.meta.url),'utf8'));
+ const {page} = await import('../../src/gtavipc/page.mjs');
+ const html = page(files);
+ const gateway = handler({records:files, store, env:{GTAVIPC_VISITOR_SECRET:'fixture-key'},
+   grant:async () => { throw Error('unexpected R2 request'); }});
+ const first = await call(gateway,{action:'visit'});
+ const cookie = first.headers['Set-Cookie'].split(';')[0];
+ for (const file of files) {
+   const expected = 'https://drive.google.com/file/d/'+file.driveId+'/view?usp=drivesdk';
+   assert.ok(html.includes('data-file="'+file.id+'" href="'+expected+'"'));
+   const result = await call(gateway,{action:'download',file:file.id},cookie);
+   assert.equal(result.statusCode,200);
+   assert.equal(result.body.url,expected);
+   assert.equal(result.body.stats.files[file.id],1);
+ }
+ assert.equal((await call(gateway)).body.downloads,3);
+ sql.close();
+});

@@ -6,7 +6,7 @@ import download from '../api/download.mjs';
 import gta from '../api/gtavipc.mjs';
 const root=path.resolve(import.meta.dirname,'../.vercel/output/static');
 await fs.access(path.join(root,'index.html'));
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.otf':'font/otf','.json':'application/json','.webp':'image/webp','.jpg':'image/jpeg','.webmanifest':'application/manifest+json','.mp4':'video/mp4','.ts':'video/mp2t','.m3u8':'application/vnd.apple.mpegurl','.txt':'text/plain','.xml':'application/xml'};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.otf':'font/otf','.ttf':'font/ttf','.json':'application/json','.webp':'image/webp','.jpg':'image/jpeg','.webmanifest':'application/manifest+json','.mp4':'video/mp4','.ts':'video/mp2t','.m3u8':'application/vnd.apple.mpegurl','.txt':'text/plain','.xml':'application/xml'};
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://127.0.0.1');

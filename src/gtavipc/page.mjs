@@ -1,4 +1,5 @@
 import {icon} from './icons.mjs';
+import {drivePage} from './drive.mjs';
 
 const assets = '/assets/gtavipc/';
 const abuBattal = 'https://www.tiktok.com/@mjeedi?_r=1&amp;_t=ZS-9CByj1jSO6n';
@@ -15,23 +16,26 @@ function metric(key, label, glyph) {
   return `<div class="metric">${icon(glyph)}<strong data-count="${key}">—</strong><span>${label}</span></div>`;
 }
 
-function card(file, index) {
-  const {id, name, description, format, action, delivery, reviewedBytes, status} = file;
+function card(file) {
+  const {id, name, filename, format, action, delivery, reviewedBytes} = file;
   const bytes = delivery?.bytes ?? reviewedBytes;
   const size = bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1048576).toFixed(1) + ' MiB';
+  const source = drivePage(file);
+  const label = icon('download') + escape(action);
+  const control = source
+    ? `<a class="download" data-file="${id}" href="${source}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    : `<button type="button" class="download" data-file="${id}"${delivery ? '' : ' disabled'}>${label}</button>`;
   return `<article class="file" data-style="${id}">
-    <div class="file-head"><span class="file-icon">${icon(['box','launch','run'][index])}</span><b class="format" lang="en">${escape(format)}</b></div>
-    <h3 dir="ltr" lang="en">${escape(name)}</h3><p>${escape(description)}</p>
+    <img class="format-image" src="${assets}file-${escape(format)}.png" alt="${format === 'zip' ? 'ملف ZIP مضغوط' : 'ملف تورنت'}" width="72" height="80">
+    <h3>${escape(name)}</h3><p class="filename" dir="ltr" lang="en">${escape(delivery?.filename ?? filename)}</p>
     <dl><div><dt>حجم الملف</dt><dd dir="ltr" title="${bytes} bytes">${size}</dd></div>
     <div><dt>مرات التحميل</dt><dd data-count="files.${id}">—</dd></div></dl>
-    <p class="file-status">${delivery ? 'جاهز للتحميل' : escape(status)}</p>
-    <button type="button" class="download" data-file="${id}"${delivery ? '' : ' disabled'}>${icon(delivery ? 'download' : 'lock')}${escape(action)}</button>
-    <span class="feedback" role="status"></span>
+    ${control}<span class="feedback" role="status"></span>
   </article>`;
 }
 
 export function page(files) {
-  const menu = '<a href="#credits">شكر لأبو بتال</a><a href="#downloads">التحميلات</a><a href="#statistics">الإحصائيات</a><a href="#developer">أبو ناصر</a>';
+  const menu = '<a href="#downloads">التحميلات</a><a href="#statistics">الإحصائيات</a><a href="#developer">أبو ناصر</a>';
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -44,6 +48,7 @@ export function page(files) {
   <meta property="og:url" content="https://www.abbeedo.com/GTAVIPC"><meta property="og:image" content="https://www.abbeedo.com${assets}share.jpg">
   <meta name="twitter:card" content="summary_large_image"><link rel="icon" href="${assets}favicon.png" type="image/png">
   <link rel="preload" href="${assets}YR-Grand-Theft-AR-GTA.otf" as="font" type="font/otf" crossorigin>
+  <link rel="preload" href="${assets}zain-mobile-swashes.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="${assets}style.css"><script src="${assets}site.js" defer></script>
 </head><body>
 <a class="skip" href="#downloads">انتقل إلى الملفات</a><div class="intro" aria-hidden="true"><span></span></div>
@@ -76,7 +81,7 @@ export function page(files) {
     <div class="section-title"><h2 id="stat-title">إحصائيات الموقع</h2><span lang="en">STATISTICS</span></div>
     <div class="metrics">${metric('visits','إجمالي الزيارات','people')}${metric('visitors','الزوار الفريدون','person')}${metric('downloaders','الزوار الذين حمّلوا','userdl')}${metric('downloads','إجمالي عمليات التحميل','download')}</div>
     <p class="metric-note" id="stats-note" role="status">جارٍ جلب الإحصائيات…</p>
-    <details><summary>طريقة حساب الإحصائيات</summary><p>نحسب كل متصفح زائرًا فريدًا ونسجّل زيارة جديدة بعد 30 دقيقة من آخر زيارة محتسبة. ويزيد عدّاد الملف عند إصدار رابط تحميل صالح. نحتسب الطلبات المتكررة للملف خلال دقيقتين مرة واحدة.</p></details>
+    <details><summary>طريقة حساب الإحصائيات</summary><p>نحسب كل متصفح زائرًا فريدًا ونسجّل زيارة جديدة بعد 30 دقيقة من آخر زيارة محتسبة. ويزيد عدّاد الملف عند فتح رابط التحميل من بطاقته. نحتسب الطلبات المتكررة للملف خلال دقيقتين مرة واحدة.</p></details>
   </section>
   <section class="developer section shell" id="developer" aria-labelledby="developer-title">
     <div class="studio-panel"><img class="studio-logo" src="${assets}abbeedo.webp" width="104" height="98" loading="lazy" alt="شعار أبو ناصر">

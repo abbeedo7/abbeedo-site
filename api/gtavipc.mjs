@@ -1,5 +1,6 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import catalog from '../src/gtavipc/catalog.json' with {type:'json'};
+import {drivePage} from '../src/gtavipc/drive.mjs';
 import {downloadGrant} from './gta-storage.mjs';
 
 const databaseOrigin='https://abbeedo-gtavipc-metrics.glazedbetta16.chatgpt.site';
@@ -58,11 +59,12 @@ export function handler({records=catalog,store=database,grant=downloadGrant,env=
       }
       const file=records.find(item=>item.id===body.file);
       if (!file) return send(404,{error:'file'});
-      if (!file.delivery) return send(409,{error:'not_available'});
+      const source=drivePage(file);
+      if (!source && !file.delivery) return send(409,{error:'not_available'});
       if (!known) return send(409,{error:'visit_required'});
-      const url=await grant(file,env);
+      const url=source ?? await grant(file,env);
       const stats=await store('download',{visitor:known,network,file:file.id},env);
-      return send(200,{url,stats,sha256:file.delivery.sha256});
+      return send(200,{url,stats,sha256:file.delivery?.sha256});
     } catch (e) {
       if (e.status===429) res.setHeader('Retry-After','60');
       return send(e.status===429?429:e.status===409?409:503,{error:e.status===429?'rate_limited':e.status===409?'visit_required':'unavailable'});
