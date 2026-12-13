@@ -1,25 +1,94 @@
 import {icon} from './icons.mjs';
-const base='/assets/gtavipc/',abu='https://www.tiktok.com/@mjeedi?_r=1&amp;_t=ZS-9CByj1jSO6n',me='https://www.tiktok.com/@abbeedo7',wa='https://wa.me/966571514382';
-const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const metric=(key,title,glyph)=>'<div class="metric">'+icon(glyph)+'<strong data-count="'+key+'">—</strong><span>'+title+'</span></div>';
-function lettering(text,file){
- const width={'tagline':13.977,'downloads-title':5.664,'stats-title':6.539}[file];
- return '<span class="typeset"><span class="accessible-type">'+text+'</span><img alt="" aria-hidden="true" src="'+base+file+'.webp" style="width:'+width+'em"></span>';
+
+const assets = '/assets/gtavipc/';
+const abuBattal = 'https://www.tiktok.com/@mjeedi?_r=1&amp;_t=ZS-9CByj1jSO6n';
+const abuNasser = 'https://www.tiktok.com/@abbeedo7';
+const whatsapp = 'https://wa.me/966571514382';
+const escape = value => String(value).replace(/[&<>"']/g, char =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
+
+function social(url, glyph, label) {
+  return `<a class="social" href="${url}" target="_blank" rel="noopener noreferrer">${icon(glyph)}<span>${label}</span></a>`;
 }
-const social=(url,glyph,name)=>'<a class="social" href="'+url+'" target="_blank" rel="noopener noreferrer">'+icon(glyph)+'<span>'+name+'</span></a>';
-function card(f,index) {
- const bytes=f.delivery?.bytes??f.reviewedBytes, size=bytes<1048576?(bytes/1024).toFixed(1)+' KiB':(bytes/1048576).toFixed(1)+' MiB';
- return '<article class="file" data-style="'+f.id+'"><div class="file-head"><div class="file-icon">'+icon(['box','launch','run'][index])+'</div><b class="format" lang="en">'+esc(f.format)+'</b></div><h3 dir="ltr" lang="en">'+esc(f.name)+'</h3><p>'+esc(f.description)+'</p><dl><div><dt>حجم الملف</dt><dd dir="ltr" title="'+bytes+' bytes">'+size+'</dd></div><div><dt>مرات التحميل</dt><dd data-count="files.'+f.id+'">—</dd></div></dl><p class="file-status">'+(f.delivery?'جاهز للتحميل':esc(f.status))+'</p><button type="button" class="download" data-file="'+f.id+'"'+(f.delivery?'':' disabled')+'>'+icon(f.delivery?'download':'lock')+esc(f.action)+'</button><span class="feedback" role="status"></span></article>';
+
+function metric(key, label, glyph) {
+  return `<div class="metric">${icon(glyph)}<strong data-count="${key}">—</strong><span>${label}</span></div>`;
 }
+
+function card(file, index) {
+  const {id, name, description, format, action, delivery, reviewedBytes, status} = file;
+  const bytes = delivery?.bytes ?? reviewedBytes;
+  const size = bytes < 1048576 ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1048576).toFixed(1) + ' MiB';
+  return `<article class="file" data-style="${id}">
+    <div class="file-head"><span class="file-icon">${icon(['box','launch','run'][index])}</span><b class="format" lang="en">${escape(format)}</b></div>
+    <h3 dir="ltr" lang="en">${escape(name)}</h3><p>${escape(description)}</p>
+    <dl><div><dt>حجم الملف</dt><dd dir="ltr" title="${bytes} bytes">${size}</dd></div>
+    <div><dt>مرات التحميل</dt><dd data-count="files.${id}">—</dd></div></dl>
+    <p class="file-status">${delivery ? 'جاهز للتحميل' : escape(status)}</p>
+    <button type="button" class="download" data-file="${id}"${delivery ? '' : ' disabled'}>${icon(delivery ? 'download' : 'lock')}${escape(action)}</button>
+    <span class="feedback" role="status"></span>
+  </article>`;
+}
+
 export function page(files) {
- const notice=files.every(f=>f.delivery)?'كل ملف متاح برابط مستقل محدود الصلاحية.':files.find(f=>f.id==='game')?.delivery?'توضّح كل بطاقة حالة توافر الملف.':'ملف التورنت المرفق يخص Xbox. نفعّل تحميل ملفات Windows عند توثيق توافقها وإذن توزيعها.';
- const menu='<a href="#downloads">التحميلات</a><a href="#statistics">الإحصائيات</a><a href="#credits">شكر وتقدير</a>';
- return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#100a17"><title>GTA VI – PC DOWNLOAD | مركز ملفات الكمبيوتر</title><meta name="description" content="صفحة مستقلة لملفات GTA VI للكمبيوتر. اطّلع على حالة توافر الملفات وأحجامها وإحصائيات التحميل."><link rel="canonical" href="https://www.abbeedo.com/GTAVIPC"><meta property="og:type" content="website"><meta property="og:locale" content="ar_AR"><meta property="og:title" content="GTA VI – PC DOWNLOAD"><meta property="og:description" content="جميع ملفات التشغيل في مكان واحد."><meta property="og:url" content="https://www.abbeedo.com/GTAVIPC"><meta property="og:image" content="https://www.abbeedo.com'+base+'share.jpg"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="'+base+'favicon.png" type="image/png"><link rel="stylesheet" href="'+base+'style.css"><script src="'+base+'site.js" defer></script></head><body>'+
- '<a class="skip" href="#downloads">انتقل إلى الملفات</a><div class="intro" aria-hidden="true"><img src="'+base+'vi-logo.webp" alt=""><span></span></div>'+
- '<header><div class="nav shell"><a class="wordmark" href="#top" aria-label="GTA VI PC الرئيسية"><img src="'+base+'vi-logo.webp" alt="" width="48" height="38"><span>GTA VI <em>/</em> PC</span></a><nav aria-label="التنقل الرئيسي">'+menu+'</nav><a class="head-cta" href="#downloads">'+icon('download')+'<span>مركز الملفات</span></a><button class="menu" aria-label="القائمة" aria-controls="mobile-nav" aria-expanded="false">'+icon('menu')+'</button></div><nav id="mobile-nav" hidden>'+menu+'</nav></header>'+
- '<main id="top"><section class="hero" aria-labelledby="hero-title"><div class="haze" aria-hidden="true"></div><div class="stars" aria-hidden="true"></div><div class="horizon" aria-hidden="true"></div><div class="floor" aria-hidden="true"></div><div class="hero-inner shell"><div class="hero-copy"><span class="platform">'+icon('windows')+'<span lang="en">PC EDITION</span></span><h1 id="hero-title" dir="ltr" lang="en"><span>GTA VI</span><i> – </i><strong>PC DOWNLOAD</strong></h1><p class="tagline">'+lettering("جميع ملفات التشغيل في مكان واحد.","tagline")+'</p><a class="primary" href="#downloads">'+icon('download')+'استعرض ملفات التحميل</a><p class="independent">مشروع مستقل عن <bdi>Rockstar Games</bdi>.</p></div><div class="keyart"><div class="halo" aria-hidden="true"></div><img src="'+base+'vi-logo.webp" alt="Grand Theft Auto VI" width="1260" height="955" fetchpriority="high"></div></div><div class="hero-edge shell"><span dir="ltr">GRAND THEFT AUTO VI</span><i></i>'+icon('disc')+'</div></section>'+
- '<section class="downloads section shell" id="downloads"><div class="section-title"><h2>'+lettering("ملفات التحميل","downloads-title")+'</h2><span lang="en">DOWNLOADS</span></div><p class="availability">'+icon('info')+'<span>'+notice+'</span></p><div class="files">'+files.map(card).join('')+'</div></section>'+
- '<section class="section shell" id="statistics"><div class="section-title"><h2>'+lettering("إحصائيات الموقع","stats-title")+'</h2><span lang="en">STATISTICS</span></div><div class="metrics">'+metric('visits','إجمالي الزيارات','people')+metric('visitors','الزوار الفريدون','person')+metric('downloaders','الزوار الذين حمّلوا','userdl')+metric('downloads','إجمالي عمليات التحميل','download')+'</div><p class="metric-note" id="stats-note" role="status">جارٍ جلب الإحصائيات…</p><details><summary>كيف تُحسب الإحصائيات؟</summary><p>نقدّر الزوار الفريدين حسب المتصفح، وتُحسب زيارة جديدة بعد 30 دقيقة من الزيارة المحتسبة. نعدّ طلب التحميل عند إصدار رابط صالح، ونجمع الطلبات المكررة للملف خلال دقيقتين. يظهر عدّاد كل ملف في بطاقته.</p></details></section>'+
- '<section class="section shell credits" id="credits"><article><div class="credit-art">'+icon('heart')+'</div><h2 dir="ltr" lang="en">SPECIAL THANKS</h2><p>كل الشكر والتقدير لأبو بتال، صاحب المشروع، على جهوده ومساهمته في هذا المشروع.</p>'+social(abu,'note','أبو بتال')+'</article><article><img class="studio-logo" src="'+base+'abbeedo.webp" width="72" height="68" loading="lazy" alt="شعار ABBEEDO"><h2 dir="ltr" lang="en">DEVELOPED BY ABBEEDO</h2><p>تصميم وتطوير الموقع بواسطة ABBEEDO.</p><div class="socials">'+social(me,'note','ABBEEDO')+social(wa,'wa','<bdi>0571514382</bdi>')+'</div></article></section></main>'+
- '<footer><div class="shell"><div class="foot-top"><div dir="ltr">Designed &amp; Developed by ABBEEDO<br><span>Special Thanks to Abu Battal</span></div><div class="socials">'+social(me,'note','TikTok')+social(wa,'wa','واتساب')+'</div></div><p>تعود حقوق اللعبة وعلاماتها التجارية إلى أصحابها. هذا الموقع مستقل وغير تابع رسميًا لشركة Rockstar Games.</p></div></footer><a class="floating" href="'+wa+'" target="_blank" rel="noopener noreferrer" aria-label="تواصل مع ABBEEDO على واتساب">'+icon('wa')+'</a></body></html>';
+  const menu = '<a href="#credits">شكر لأبو بتال</a><a href="#downloads">التحميلات</a><a href="#statistics">الإحصائيات</a><a href="#developer">أبو ناصر</a>';
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100a17"><title>GTA VI – PC DOWNLOAD | أبو ناصر</title>
+  <meta name="description" content="جميع ملفات التشغيل في مكان واحد. مركز تحميل GTA VI للكمبيوتر بإشراف أبو بتال وتطوير أبو ناصر.">
+  <link rel="canonical" href="https://www.abbeedo.com/GTAVIPC">
+  <meta property="og:type" content="website"><meta property="og:locale" content="ar_AR">
+  <meta property="og:title" content="GTA VI – PC DOWNLOAD"><meta property="og:description" content="جميع ملفات التشغيل في مكان واحد.">
+  <meta property="og:url" content="https://www.abbeedo.com/GTAVIPC"><meta property="og:image" content="https://www.abbeedo.com${assets}share.jpg">
+  <meta name="twitter:card" content="summary_large_image"><link rel="icon" href="${assets}favicon.png" type="image/png">
+  <link rel="preload" href="${assets}YR-Grand-Theft-AR-GTA.otf" as="font" type="font/otf" crossorigin>
+  <link rel="stylesheet" href="${assets}style.css"><script src="${assets}site.js" defer></script>
+</head><body>
+<a class="skip" href="#downloads">انتقل إلى الملفات</a><div class="intro" aria-hidden="true"><span></span></div>
+<header><div class="nav shell">
+  <a class="wordmark" href="#top" aria-label="الصفحة الرئيسية"><img src="${assets}vi-logo.webp" alt="" width="46" height="35"><span lang="en">GTA VI <em>/</em> PC</span></a>
+  <nav aria-label="التنقل الرئيسي">${menu}</nav><button type="button" class="menu" aria-label="القائمة" aria-controls="mobile-nav" aria-expanded="false">${icon('menu')}</button>
+</div><nav id="mobile-nav" aria-label="قائمة الجوال" hidden>${menu}</nav></header>
+<main id="top">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="haze" aria-hidden="true"></div><div class="stars" aria-hidden="true"></div><div class="horizon" aria-hidden="true"></div><div class="floor" aria-hidden="true"></div>
+    <div class="hero-inner shell">
+      <div class="keyart"><img src="${assets}vi-logo.webp" alt="Grand Theft Auto VI" width="1260" height="955" fetchpriority="high"></div>
+      <h1 id="hero-title" dir="ltr" lang="en">GTA VI <span>– PC DOWNLOAD</span></h1>
+      <p class="tagline">جميع ملفات التشغيل في مكان واحد.</p>
+      <a class="primary" href="#downloads">${icon('download')}استعرض ملفات التحميل</a>
+    </div>
+  </section>
+  <section class="thanks section shell" id="credits" aria-labelledby="thanks-title">
+    <div class="thanks-panel"><div class="dedication">
+      <span class="eyebrow" lang="en" dir="ltr">SPECIAL THANKS</span><h2 id="thanks-title">شكر لأبو بتال</h2>
+      <p>كل الشكر والتقدير لأبو بتال صاحب المشروع على جهوده ومساهمته في هذا المشروع.</p>
+      ${social(abuBattal,'note','أبو بتال على TikTok')}
+    </div><div class="thanks-art" aria-hidden="true">${icon('heart')}</div></div>
+  </section>
+  <section class="downloads section shell" id="downloads" aria-labelledby="download-title">
+    <div class="section-title"><h2 id="download-title">مركز التحميل</h2><span lang="en">DOWNLOADS</span></div>
+    <div class="files">${files.map(card).join('')}</div>
+  </section>
+  <section class="section shell" id="statistics" aria-labelledby="stat-title">
+    <div class="section-title"><h2 id="stat-title">إحصائيات الموقع</h2><span lang="en">STATISTICS</span></div>
+    <div class="metrics">${metric('visits','إجمالي الزيارات','people')}${metric('visitors','الزوار الفريدون','person')}${metric('downloaders','الزوار الذين حمّلوا','userdl')}${metric('downloads','إجمالي عمليات التحميل','download')}</div>
+    <p class="metric-note" id="stats-note" role="status">جارٍ جلب الإحصائيات…</p>
+    <details><summary>طريقة حساب الإحصائيات</summary><p>نحسب كل متصفح زائرًا فريدًا ونسجّل زيارة جديدة بعد 30 دقيقة من آخر زيارة محتسبة. ويزيد عدّاد الملف عند إصدار رابط تحميل صالح. نحتسب الطلبات المتكررة للملف خلال دقيقتين مرة واحدة.</p></details>
+  </section>
+  <section class="developer section shell" id="developer" aria-labelledby="developer-title">
+    <div class="studio-panel"><img class="studio-logo" src="${assets}abbeedo.webp" width="104" height="98" loading="lazy" alt="شعار أبو ناصر">
+      <div><span class="eyebrow" lang="en" dir="ltr">DEVELOPED BY ABBEEDO</span><h2 id="developer-title">أبو ناصر</h2>
+      <p>تصميم وتطوير الموقع بواسطة أبو ناصر <bdi lang="en">ABBEEDO</bdi>.</p>
+      <div class="socials">${social(abuNasser,'note','<bdi lang="en">TikTok @abbeedo7</bdi>')}${social(whatsapp,'wa','واتساب <bdi>0571514382</bdi>')}</div></div>
+    </div>
+  </section>
+</main>
+<footer><div class="shell"><div class="foot-top"><div dir="ltr" lang="en">Designed &amp; Developed by ABBEEDO<br><span>Special Thanks to Abu Battal</span></div>
+  <div class="socials">${social(abuNasser,'note','TikTok')}${social(whatsapp,'wa','واتساب')}</div></div>
+  <p>حقوق اللعبة والعلامات التجارية تعود إلى أصحابها.</p></div></footer>
+<a class="floating" href="${whatsapp}" target="_blank" rel="noopener noreferrer" aria-label="تواصل مع أبو ناصر على واتساب">${icon('wa')}</a>
+</body></html>`;
 }

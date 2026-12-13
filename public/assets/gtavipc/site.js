@@ -1,16 +1,13 @@
 'use strict';
 (() => {
- if(document.fonts)document.fonts.load('20px GTAArabic','ملفات التحميل').then(loaded=>{if(loaded.length)document.documentElement.classList.add('font-loaded');}).catch(()=>{});
  const media=window.matchMedia('(prefers-reduced-motion: reduce)'),api='/api/gtavipc';
  const menu=document.querySelector('.menu'), mobile=document.getElementById('mobile-nav');
  function toggle(open){menu.setAttribute('aria-expanded',String(open));mobile.hidden=!open;}
  menu.addEventListener('click',()=>toggle(mobile.hidden));
  mobile.addEventListener('click',()=>toggle(false));
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!mobile.hidden){toggle(false);menu.focus();}});
- const hero=document.querySelector('.hero'),art=hero.querySelector('.keyart');
- if(matchMedia('(hover:hover)').matches){let frame=0;hero.addEventListener('pointermove',e=>{if(media.matches||frame)return;frame=requestAnimationFrame(()=>{const r=hero.getBoundingClientRect();art.style.setProperty('--dx',((e.clientX-r.left)/r.width-.5)*11+'px');art.style.setProperty('--dy',((e.clientY-r.top)/r.height-.5)*7+'px');frame=0;});},{passive:true});hero.addEventListener('pointerleave',()=>{art.style.removeProperty('--dx');art.style.removeProperty('--dy');});}
- if('IntersectionObserver'in window){const observer=new IntersectionObserver(entries=>{for(const e of entries){if(!e.isIntersecting)continue;if(!media.matches)e.target.animate([{opacity:.7,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],{duration:370,easing:'ease-out'});observer.unobserve(e.target);}});document.querySelectorAll('.file,.credits article').forEach(el=>observer.observe(el));}
- const note=document.querySelector('#stats-note'), nf=new Intl.NumberFormat('ar');
+ if('IntersectionObserver'in window){const observer=new IntersectionObserver(entries=>{for(const e of entries){if(!e.isIntersecting)continue;if(!media.matches)e.target.animate([{opacity:.7,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],{duration:370,easing:'ease-out'});observer.unobserve(e.target);}});document.querySelectorAll('.file,.thanks-panel,.studio-panel').forEach(el=>observer.observe(el));}
+ const note=document.querySelector('#stats-note'), nf=new Intl.NumberFormat('ar', {useGrouping:false});
  const elements=[...document.querySelectorAll('[data-count]')];let serial=0,visitPromise;
  async function call(body){
    const res=await fetch(api,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,credentials:'same-origin',signal:AbortSignal.timeout(12000)});

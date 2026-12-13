@@ -15,4 +15,4 @@ Counters record issued download links, not completed transfers. First-party cook
 
 ## Artwork
 
-The logo with palms and gold outline matches the third reference: https://logos-world.net/wp-content/uploads/2024/10/Gta-6-Logo.png. The developer mark is the existing ABBEEDO logo. The page uses the supplied YR Grand Theft AR GTA by Yusuf Refaiy / AlrefaiyArt for the rendered Arabic headings and social preview. The CSS font face also uses a locally installed copy when available. The font binary is outside the distributed site pending a web embedding grant.
+The logo with palms and gold outline matches the third reference: https://logos-world.net/wp-content/uploads/2024/10/Gta-6-Logo.png. The developer mark is the existing ABBEEDO logo. The page preloads the supplied YR Grand Theft AR GTA by Yusuf Refaiy / AlrefaiyArt from its own origin and uses it for all interface text as well as the social preview.
