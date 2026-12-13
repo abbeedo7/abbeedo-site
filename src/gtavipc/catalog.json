@@ -1,0 +1,5 @@
+[
+  {"id":"game","name":"GTA VI – Game Files","description":"ملفات اللعبة الأساسية.","action":"تحميل اللعبة","format":"TORRENT","reviewedBytes":273931,"status":"نسخة Xbox","delivery":null},
+  {"id":"launcher","name":"GTA VI – Launcher","description":"ملف اللانشر.","action":"تحميل اللانشر","format":"ZIP","reviewedBytes":344934062,"status":"المصدر قيد التحقق","delivery":null},
+  {"id":"runner","name":"GTA VI – Game Runner","description":"ملف تشغيل اللعبة.","action":"تحميل ملف التشغيل","format":"ZIP","reviewedBytes":55915029,"status":"التوافق غير موثّق","delivery":null}
+]

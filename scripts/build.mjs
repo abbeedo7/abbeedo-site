@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 import {icon,ICON_NAMES} from '../src/icons.mjs';
 import {IPHONE_INSTALL_URL,IPHONE_SHARE_PATH} from '../application/public/app/install-gate.js';
+import {page as gtaPage} from '../src/gtavipc/page.mjs';
 import {buildApplication} from './build-application.mjs';
 const root=path.resolve(import.meta.dirname,'..'),out=path.join(root,'.vercel/output'),staticDir=path.join(out,'static');
 const config=JSON.parse(await fs.readFile(path.join(root,'site-config.json'),'utf8'));
@@ -16,6 +17,9 @@ hash.update(JSON.stringify(config));const revision='web-'+hash.digest('hex').sli
 await fs.rm(out,{recursive:true,force:true});await fs.mkdir(staticDir,{recursive:true});
 const application=await buildApplication({projectRoot:root,outputRoot:out});
 await fs.cp(path.join(root,'public'),staticDir,{recursive:true});
+const gtaCatalog=JSON.parse(await fs.readFile(path.join(root,'src/gtavipc/catalog.json'),'utf8'));
+await fs.mkdir(path.join(staticDir,'GTAVIPC'),{recursive:true});
+await fs.writeFile(path.join(staticDir,'GTAVIPC/index.html'),gtaPage(gtaCatalog));
 const glyphs={
  devices:'<rect x="4" y="8" width="30" height="22" rx="3"/><path d="M12 38h14M19 30v8"/><rect x="31" y="20" width="13" height="23" rx="3"/><path d="M36 38h3"/>',
  display:'<rect x="4" y="6" width="40" height="28" rx="4"/><path d="M24 34v8M15 42h18"/>',
@@ -40,9 +44,9 @@ for(const [name,target,title,page,route] of pages){
 }
 await fs.writeFile(path.join(staticDir,'site-version.json'),JSON.stringify({name:config.site_name_ar||config.name_ar,name_en:config.site_name_en||config.name_en,version:config.website_version,revision,builtAt:new Date().toISOString()})+'\n');
 await fs.writeFile(path.join(staticDir,'robots.txt'),'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: '+config.domain+'/sitemap.xml\n');
-await fs.writeFile(path.join(staticDir,'sitemap.xml'),'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+config.domain+'/</loc></url><url><loc>'+config.domain+'/apps</loc></url></urlset>');
+await fs.writeFile(path.join(staticDir,'sitemap.xml'),'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+config.domain+'/</loc></url><url><loc>'+config.domain+'/apps</loc></url><url><loc>https://www.abbeedo.com/GTAVIPC</loc></url></urlset>');
 await fs.writeFile(path.join(staticDir,'404.html'),'<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ابوناصر</title><style>body{background:#0a1018;color:#fff;font:22px sans-serif;text-align:center;padding:15vh 20px}a{color:#ff5260}</style><h1>الصفحة غير موجودة</h1><p>Page not found</p><a href="/">العودة للموقع · Home</a></html>');
-for(const entry of ['releases','download']){
+for(const entry of ['releases','download','gtavipc']){
  const fn=path.join(out,'functions',entry+'.func');await fs.mkdir(fn,{recursive:true});
  await build({entryPoints:[path.join(root,'api',entry+'.mjs')],outfile:path.join(fn,'index.mjs'),bundle:true,platform:'node',format:'esm',target:'node22',minify:false});
  await fs.writeFile(path.join(fn,'.vc-config.json'),JSON.stringify({runtime:'nodejs22.x',handler:'index.mjs',launcherType:'Nodejs',maxDuration:30,supportsResponseStreaming:true}));
@@ -51,6 +55,8 @@ const csp="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inlin
 const noCache={'Cache-Control':'no-store, max-age=0','CDN-Cache-Control':'no-store','Vercel-CDN-Cache-Control':'no-store'};
 const routes=[
  {src:'/(.*)',headers:{'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':csp},continue:true},
+ {src:'^/GTAVIPC/?$',dest:'/GTAVIPC/index.html'},
+ {src:'^/api/gtavipc$',dest:'/gtavipc'},
  {src:'^/api/releases$',dest:'/releases'},
  {src:'^/api/download$',dest:'/download'},
  {src:'^/updates\\.json$',headers:noCache,dest:'/releases?format=android'},
