@@ -6,6 +6,14 @@
 }
 
 @font-face {
+  font-family: "GTA Latin";
+  src: url("./YR-Grand-Theft-AR-GTA.otf") format("opentype");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0030-0039, U+0041-005A, U+0061-007A, U+00C0-024F;
+}
+
+@font-face {
   font-family: "Zain Mobile Swashes";
   src: url("./zain-mobile-swashes.ttf") format("truetype");
   font-weight: 400;
@@ -24,13 +32,13 @@
   --violet: #c6a6ff;
   --header-height: 71px;
   --heading-font: "YR Grand Theft", sans-serif;
-  font-family: "Zain Mobile Swashes", system-ui, sans-serif;
+  font-family: "GTA Latin", "Zain Mobile Swashes", system-ui, sans-serif;
   font-synthesis: none;
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); scroll-behavior: smooth; scroll-padding-block-start: 1rem; }
 body { margin: 0; color: var(--fg); background: var(--bg); font-size: clamp(1.25rem,1.45vw,1.55rem); line-height: 1.65; }
-h1,h2,h3,.wordmark { font-family: var(--heading-font); }
+h1,h2,h3,.wordmark,[lang="en"] { font-family: var(--heading-font); }
 h1,h2,h3,p,dl,dd { margin: 0; }
 a { color: inherit; text-decoration: none; }
 button { color: inherit; font: inherit; }
@@ -127,12 +135,15 @@ details p { max-width: 67ch; margin-top: .4rem; }
 .social { display: inline-flex; gap: .45rem; color: #ffddbd; }
 .social:hover { color: white; }
 .social .ic { width: .95em; }
+.studio-panel .socials { flex-wrap: nowrap; gap: 1rem; }
+.studio-panel .social { flex-direction: column; justify-content: center; min-width: 3.6rem; min-height: 44px; gap: .25rem; line-height: 1.4; }
+.studio-panel .social .ic { width: 1.2em; height: 1.2em; }
 footer { border-top: 1px solid var(--line); padding: 1.7rem 0 2.5rem; background: #150e1b; }
 .foot-top { justify-content: space-between; gap: 1rem; }
 .foot-top>div:first-child { text-align: right; }
 .foot-top span { color: var(--muted); }
 footer p { margin-top: .65rem; }
-.floating { justify-content: center; position: fixed; inset: auto auto max(1.1rem,env(safe-area-inset-bottom)) 1.1rem; z-index: 4; border: 1px solid #a67482; border-radius: 50%; width: 48px; height: 48px; color: #ffc39c; background: #231c2c; box-shadow: 0 5px 18px #0007; }
+.floating { justify-content: center; position: fixed; inset: auto auto calc(max(1.1rem,env(safe-area-inset-bottom)) + .5rem) max(1.7rem,env(safe-area-inset-left)); z-index: 4; border: 1px solid #a67482; border-radius: 50%; width: 48px; height: 48px; color: #ffc39c; background: #231c2c; box-shadow: 0 5px 18px #0007; }
 .floating:hover { background: #3c2739; }
 .floating .ic { width: 24px; height: 24px; }
 
@@ -153,7 +164,7 @@ footer p { margin-top: .65rem; }
   .metric:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
   .foot-top { align-items: start; flex-direction: column; }
   .studio-panel { align-items: start; }
-  .floating { width: 44px; height: 44px; left: .6rem; }
+  .floating { width: 44px; height: 44px; left: max(1.2rem,env(safe-area-inset-left)); }
 }
 @media(max-width:420px) {
   .studio-panel { display: grid; }

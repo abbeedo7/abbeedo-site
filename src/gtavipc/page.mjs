@@ -28,7 +28,7 @@ function card(file) {
   return `<article class="file" data-style="${id}">
     <img class="format-image" src="${assets}file-${escape(format)}.png" alt="${format === 'zip' ? 'ملف ZIP مضغوط' : 'ملف تورنت'}" width="72" height="80">
     <h3>${escape(name)}</h3><p class="filename" dir="ltr" lang="en">${escape(delivery?.filename ?? filename)}</p>
-    <dl><div><dt>حجم الملف</dt><dd dir="ltr" title="${bytes} bytes">${size}</dd></div>
+    <dl><div><dt>حجم الملف</dt><dd dir="ltr" lang="en" title="${bytes} bytes">${size}</dd></div>
     <div><dt>مرات التحميل</dt><dd data-count="files.${id}">—</dd></div></dl>
     ${control}<span class="feedback" role="status"></span>
   </article>`;
@@ -87,7 +87,7 @@ export function page(files) {
     <div class="studio-panel"><img class="studio-logo" src="${assets}abbeedo.webp" width="104" height="98" loading="lazy" alt="شعار أبو ناصر">
       <div><span class="eyebrow" lang="en" dir="ltr">DEVELOPED BY ABBEEDO</span><h2 id="developer-title">أبو ناصر</h2>
       <p>تصميم وتطوير الموقع بواسطة أبو ناصر <bdi lang="en">ABBEEDO</bdi>.</p>
-      <div class="socials">${social(abuNasser,'note','<bdi lang="en">TikTok @abbeedo7</bdi>')}${social(whatsapp,'wa','واتساب <bdi>0571514382</bdi>')}</div></div>
+      <div class="socials">${social(abuNasser,'note','تيك توك')}${social(whatsapp,'wa','واتساب')}</div></div>
     </div>
   </section>
 </main>
